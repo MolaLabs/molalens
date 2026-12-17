@@ -64,3 +64,9 @@ python python/moladata/examples/stream.py
 ```
 
 The Alpine and transaction reports use synthetic data. No app, registry or network service is required to generate them.
+
+## License
+
+MolaLens is licensed under the [Apache License 2.0](LICENSE).
+
+The explorer includes [React](explorer/dist/LICENSE-react), [React DOM](explorer/dist/LICENSE-react-dom), [Scheduler](explorer/dist/LICENSE-scheduler) and [Heroicons](explorer/dist/LICENSE-heroicons) under the MIT license. [Geist](explorer/dist/OFL.txt) uses the SIL Open Font License. The [photo examples](python/moladata/preview/photos.html) credit the photographers and come from [scikit-image](https://scikit-image.org/docs/stable/api/skimage.data.html).

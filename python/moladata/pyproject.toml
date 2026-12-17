@@ -5,6 +5,8 @@ build-backend = "maturin"
 [project]
 name = "moladata"
 version = "0.1.0"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 description = "Profile tables, images, semantic masks and vision-language pairs."
 readme = "README.md"
 requires-python = ">=3.10"

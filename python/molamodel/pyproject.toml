@@ -5,6 +5,8 @@ build-backend = "maturin"
 [project]
 name = "molamodel"
 version = "0.1.0"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 readme = "README.md"
 description = "Inspect model weights and explain predictions in Python."
 requires-python = ">=3.10"
