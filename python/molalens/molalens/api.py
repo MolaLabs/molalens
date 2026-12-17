@@ -68,16 +68,10 @@ def inspect(
             max_characters=max_characters,
             cancel=cancel,
             progress=progress,
+            column=select,
             **options,
         )
-        if select:
-            columns = [
-                c for c in result["stats"].get("columns", []) if c["name"] == select
-            ]
-            if not columns:
-                raise ValueError(f"No column named {select}")
-            result["settings"]["column"] = select
-            result["stats"]["columns"] = columns
+        if select is not None:
             for sample in result["previews"]:
                 if "values" in sample:
                     sample["values"] = {select: sample["values"].get(select)}

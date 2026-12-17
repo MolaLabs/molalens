@@ -237,3 +237,24 @@ def test_tag_pages(tmp_path):
             assert second["selected"] == sample
             assert second["items"] != first["items"]
             assert index.page(tmp_path, cursor=second["previous"], **query) == first
+
+
+def test_column_beyond_summary_and_invalid_selection(tmp_path):
+    import molalens as lens
+
+    source = tmp_path / "wide.csv"
+    source.write_text(
+        ",".join(f"c{i}" for i in range(300))
+        + "\n"
+        + ",".join(map(str, range(300)))
+        + "\n"
+    )
+    output = tmp_path / "index"
+    report = lens.inspect(source, "c299", output=output)
+    assert [c["name"] for c in report["stats"]["columns"]] == ["c299"]
+    assert report["previews"][0]["values"] == {"c299": 299}
+    assert index.page(output, "columns")["count"] == 300
+    revision = (output / "current").read_text()
+    with pytest.raises(ValueError, match="No column named absent"):
+        lens.inspect(source, "absent", output=output)
+    assert (output / "current").read_text() == revision

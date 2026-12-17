@@ -91,6 +91,7 @@ def inspect(
     cancel=None,
     progress=None,
     streams=None,
+    column=None,
 ):
     """Inspect a bounded sample or scan all rows into a new revision."""
     if not 1 <= limit <= 1_000_000 or not 0 <= seed < 2**64 or max_characters < 1:
@@ -215,7 +216,13 @@ def inspect(
                 stats["classes"].append(row)
         for col in stats.get("columns", []):
             db.add(col | {"id": col["name"]}, "columns")
-        if len(stats.get("columns", [])) > 256:
+        if column is not None:
+            selected = [c for c in stats.get("columns", []) if c["name"] == column]
+            if not selected:
+                raise ValueError(f"No column named {column}")
+            settings["column"] = column
+            stats["columns"] = selected
+        elif len(stats.get("columns", [])) > 256:
             stats["columns"] = stats["columns"][:256]
             report["warnings"].append(
                 "Showing the first 256 columns. Use the index for the full list."
