@@ -65,7 +65,11 @@ function Spec({ report, onConfirm }: PanelProps) {
       ([k, v]) => v != null && !['fields', 'classes'].includes(k),
     ),
   );
-  const editable = Object.keys(data).length > 0;
+  const controls = Object.fromEntries(
+    Object.entries(data).filter(([k]) => fields.includes(k)),
+  );
+  const editable = Object.keys(controls).length > 0;
+  const hasData = Object.keys(data).length > 0;
   return (
     <div className="lv-card">
       <div className="lv-tools">
@@ -83,7 +87,7 @@ function Spec({ report, onConfirm }: PanelProps) {
             <button
               disabled={!editable && !Object.keys(values).length}
               onClick={() => {
-                onConfirm({ ...confirmed, ...data, ...values });
+                onConfirm({ ...confirmed, ...controls, ...values });
                 setEdit(false);
               }}
             >
@@ -102,7 +106,7 @@ function Spec({ report, onConfirm }: PanelProps) {
             />
           </label>
         ))
-      ) : !editable ? (
+      ) : !hasData ? (
         <p>
           {kind === 'model'
             ? 'No declared input or output.'
@@ -334,6 +338,24 @@ export function LensViewer(props: ViewerProps) {
       !r.structure.safe_mode ||
       !w.startsWith('Safe mode.'),
   );
+  if (
+    obj(r.spec.confirmed).label != null &&
+    obj(r.spec.confirmed).label !== r.spec.label
+  ) {
+    warnings.unshift(
+      'Class counts and filters describe the original label ' +
+        (str(r.spec.label) || 'selection') +
+        '. Compatibility uses the confirmed label.',
+    );
+  }
+  if (
+    obj(r.spec.confirmed).split != null &&
+    obj(r.spec.confirmed).split !== r.spec.split
+  ) {
+    warnings.unshift(
+      'Split counts and leakage describe the original split. Reinspect with the new split to measure them.',
+    );
+  }
   const Plugin = plugins.get(r.modalities.find((m) => plugins.has(m)) ?? '');
   const meta =
     r.kind === 'model'
@@ -341,13 +363,19 @@ export function LensViewer(props: ViewerProps) {
           Model: r.structure.format,
           Params: r.stats.params,
           Tensors: r.stats.tensors,
-          Task: obj(r.spec.inferred).task,
+          Task:
+            obj(r.spec.confirmed).task ??
+            obj(r.spec.declared).task ??
+            obj(r.spec.inferred).task,
         }
       : {
           Kind: r.modalities.join(' · '),
           Rows: r.structure.rows,
           Columns: list(r.structure.fields).length || undefined,
-          Label: r.spec.label ?? obj(r.spec.inferred).label,
+          Label:
+            obj(r.spec.confirmed).label ??
+            r.spec.label ??
+            obj(r.spec.inferred).label,
           Classes: list(r.stats.classes).length || undefined,
         };
   const exportButton = !props.hideExport && (

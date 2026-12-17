@@ -129,6 +129,13 @@ try {
   await page.getByRole('button', { name: /^score \[/ }).click();
   await page.getByText(/100 matches · indexed records/).waitFor();
   await streamed(100);
+  await button('Spec').click();
+  await button('Change').click();
+  await page.getByLabel('label', { exact: true }).fill('score');
+  await button('Confirm').click();
+  await page.getByText('label · confirmed').waitFor();
+  await page.getByText(/Class counts and filters describe/).waitFor();
+  console.log('Confirmed local label');
 
   await load('torch.pt');
   await shot('21-lens-model-safe-mode');

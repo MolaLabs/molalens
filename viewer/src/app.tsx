@@ -257,6 +257,25 @@ function App({ start }: { start: Start }) {
                 hideExport
                 offline={!local}
                 initialState={state}
+                onConfirm={
+                  local
+                    ? (values) =>
+                        run(async () => {
+                          const updated = validateReport(
+                            await api<Report>('confirm', { active, values }),
+                          );
+                          setReports((current) =>
+                            current.map((item, i) =>
+                              i === active ? updated : item,
+                            ),
+                          );
+                          compare(undefined);
+                          tell(
+                            'Spec confirmed. Save the workspace to keep this change.',
+                          );
+                        })
+                    : undefined
+                }
                 onStateChange={(s) => setStates({ ...states, [active]: s })}
                 page={local && report.sidecars.length ? page : undefined}
                 fullImage={

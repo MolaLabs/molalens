@@ -3,10 +3,19 @@ requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "molalens"
+name = "mola-lens"
 version = "0.1.0"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 description = "Dataset and model inspection in Python"
 requires-python = ">=3.10"
-dependencies = ["molamodel==0.1.0", "moladata==0.1.0"]
+dependencies = ["molamodel==0.1.0", "moladata[vision]==0.1.0"]
+
+[project.scripts]
+lens = "molalens.cli:main"
+
+[tool.setuptools.package-data]
+molalens = ["assets/*"]
+
+[tool.setuptools.packages.find]
+include = ["molalens"]

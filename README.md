@@ -2,6 +2,8 @@
 
 Explore datasets, inspect model weights and explain predictions locally. MolaLens combines MolaData and MolaModel in one Python import. Both use a shared Rust workspace.
 
+Start with [the Lens CLI and Python API](python/molalens/README.md). Run `lens view` to browse local files or `lens report train.parquet -o train.html` to write a standalone report.
+
 Try the [local explorer](explorer/README.md) with Python 3.10 or later. Run `python3 explorer/server.py` from the checkout and open [localhost](http://127.0.0.1:4135/). The bundled examples work offline without installing any packages.
 
 ## Python
@@ -10,7 +12,7 @@ Try the [local explorer](explorer/README.md) with Python 3.10 or later. Run `pyt
 | --- | --- | --- |
 | `moladata` | [Data guide](python/moladata/README.md) | [Synthetic transactions](python/moladata/preview/fraud.html) and [Alpine lakes](python/moladata/preview/alpine.html) |
 | `molamodel` | [Model guide](python/molamodel/README.md) | [Contributions](python/molamodel/preview/example.html) and [Grad-CAM](python/molamodel/preview/vision.html) |
-| `molalens` | Both packages with a shared import | |
+| `mola-lens` | [CLI, inspection, checks and exports](python/molalens/README.md) | `lens view` |
 
 Local alpha. From this workspace, with Rust and Python 3.10+ installed, choose either package or install all three together.
 
