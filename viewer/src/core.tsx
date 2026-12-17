@@ -3,7 +3,7 @@ import type { Report } from './schema';
 
 export type Data = Record<string, unknown>;
 export type Query = {
-  collection?: 'examples' | 'columns' | 'classes';
+  collection?: 'examples' | 'columns' | 'classes' | 'layers';
   revision?: string;
   q?: string;
   label?: string;
@@ -47,6 +47,7 @@ export type ViewerState = {
   };
   columns?: {
     cursor?: string;
+    revision?: string;
     search?: string;
     role?: string;
     type?: string;
@@ -55,9 +56,20 @@ export type ViewerState = {
   };
   classes?: {
     cursor?: string;
+    revision?: string;
     search?: string;
     order?: string;
     scroll?: number;
+  };
+  layers?: {
+    search?: string;
+    cursor?: string;
+    revision?: string;
+    grouped?: boolean;
+    open?: string[];
+    order?: string;
+    scroll?: number;
+    nonfinite?: boolean;
   };
   rowFields?: { search?: string; start?: number };
   density?: number;

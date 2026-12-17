@@ -1,5 +1,9 @@
 import { useState } from 'react';
+import { usePage } from './page';
 import {
+  Choose,
+  Pager,
+  scope,
   Facts,
   Header,
   Histogram,
@@ -21,7 +25,9 @@ export function Checks({
   checks,
   command,
   inspect,
+  action,
 }: {
+  action?: (check: Data) => { label: string; run: () => void } | undefined;
   inspect?: (name: string) => (() => void) | undefined;
   checks: Data[];
   command?: string;
@@ -30,20 +36,38 @@ export function Checks({
     <>
       <div className="lv-card">
         {!checks.length && <p>No checks recorded</p>}
-        {checks.map((c, i) => (
-          <div key={i} className="lv-result">
-            <span data-status={str(c.status)}>{fmt(c.status)}</span>
-            <div>
-              <b>{fmt(c.name)}</b>
-              <p>{str(c.message)}</p>
+        {checks.map((c, i) => {
+          const link = action?.(c);
+          const inspectRow = num(c.count) > 0 && inspect?.(str(c.name));
+          const coverage = obj(c.coverage);
+          return (
+            <div key={i} className="lv-result">
+              <span data-status={str(c.status)}>{fmt(c.status)}</span>
+              <div>
+                <b>{fmt(c.name)}</b>
+                <p>{str(c.message)}</p>
+                {coverage.processed != null && (
+                  <small>
+                    {fmt(coverage.processed)}
+                    {coverage.total != null &&
+                      ' of ' + fmt(coverage.total)}{' '}
+                    {str(coverage.unit)} · {str(coverage.method)}
+                    {coverage.seed != null && ' · seed ' + fmt(coverage.seed)}
+                    {coverage.complete === false && ' · Partial'}
+                  </small>
+                )}
+              </div>
+              {(link || inspectRow) && (
+                <button
+                  className="lv-link"
+                  onClick={link?.run || inspectRow || undefined}
+                >
+                  {link?.label ?? 'Show examples →'}
+                </button>
+              )}
             </div>
-            {num(c.count) > 0 && inspect?.(str(c.name)) && (
-              <button className="lv-link" onClick={inspect(str(c.name))}>
-                Show examples →
-              </button>
-            )}
-          </div>
-        ))}
+          );
+        })}
       </div>
       {command && (
         <div className="lv-card">
@@ -185,15 +209,52 @@ export function Graph({ report }: { report: PanelProps['report'] }) {
     </>
   );
 }
-export function ModelView({ report: r, state, update, onFile }: PanelProps) {
-  const [q, setQ] = useState(''),
-    [group, setGroup] = useState(true),
-    [open, setOpen] = useState<string[]>([]);
-  const layers = list(r.structure.layers),
-    filtered = layers.filter(
-      (l) =>
+export function nonfinite(layer: Data) {
+  const stats = obj(layer.stats);
+  return num(stats.nan) + num(stats.inf) > 0;
+}
+
+export function ModelView(props: PanelProps) {
+  const { report: r, state, update, onFile, page } = props;
+  const view = state.layers ?? {};
+  const {
+    search: q = '',
+    grouped: group = true,
+    open = [],
+    order = '',
+    cursor,
+  } = view;
+  function change(patch: Partial<typeof view>) {
+    update({ layers: { ...view, scroll: 0, ...patch } });
+  }
+  const embedded = list(r.structure.layers);
+  const indexed =
+    !!page && !view.nonfinite && num(r.stats.tensors) > embedded.length;
+  const { window, busy, error, recovered } = usePage(
+    { report: r, page: indexed ? page : undefined },
+    {
+      collection: 'layers',
+      q,
+      cursor,
+      revision: view.revision,
+      path_filter: state.query?.path_filter,
+      sort: order === 'Most parameters' ? 'params' : 'name',
+      descending: !!order,
+    },
+  );
+  const layers = indexed ? (window?.items ?? []) : embedded;
+  const filtered = layers.filter(
+    (l) =>
+      indexed ||
+      ((!view.nonfinite || nonfinite(l)) &&
         (!state.query?.path_filter || l.path === state.query.path_filter) &&
-        matches(str(l.name) + ' ' + str(l.path), q),
+        matches(str(l.name) + ' ' + str(l.path), q)),
+  );
+  if (order && !indexed)
+    filtered.sort(
+      (a, b) =>
+        (order === 'Most parameters' ? num(b.params) - num(a.params) : 0) ||
+        str(b.name).localeCompare(str(a.name)),
     );
   const current = filtered.find((l) => l.name === state.field) ?? filtered[0],
     stats = obj(current?.stats);
@@ -230,18 +291,59 @@ export function ModelView({ report: r, state, update, onFile }: PanelProps) {
         </button>
       )}
       <div className="lv-tools">
-        <b>{fmt(layers.length)} tensors</b>
-        <Search value={q} change={setQ} placeholder="Find a layer or tensor" />
+        <b>{fmt(indexed ? window?.count : filtered.length)} tensors</b>
+        <Search
+          value={q}
+          change={(search) => change({ search, cursor: undefined })}
+          placeholder="Find a layer or tensor"
+        />
+        <Choose
+          label={indexed ? 'Name A–Z' : 'Report order'}
+          items={['Name Z–A', 'Most parameters']}
+          value={order}
+          change={(order) => change({ order, cursor: undefined })}
+        />
+        {view.nonfinite && (
+          <button onClick={() => change({ nonfinite: false })}>
+            Nonfinite values ×
+          </button>
+        )}
         <label>
           <input
             type="checkbox"
             checked={group}
-            onChange={() => setGroup(!group)}
+            onChange={() => change({ grouped: !group })}
           />{' '}
           Group repeated blocks
         </label>
-        <button onClick={() => csv(filtered, 'layers')}>CSV ↓</button>
+        <button
+          disabled={!filtered.length}
+          onClick={() => csv(filtered, 'layers')}
+        >
+          {indexed ? 'Window CSV ↓' : 'CSV ↓'}
+        </button>
       </div>
+      {(busy || error || recovered) && (
+        <p role="status">{busy ? 'Loading…' : error || recovered}</p>
+      )}
+      {window && (
+        <Pager
+          description={
+            fmt(filtered.length) +
+            ' in this window · ' +
+            scope(r, obj(r.coverage.layers))
+          }
+          prev={
+            !!window.previous &&
+            (() =>
+              change({ cursor: window.previous, revision: window.revision }))
+          }
+          next={
+            !!window.next &&
+            (() => change({ cursor: window.next, revision: window.revision }))
+          }
+        />
+      )}
       {!!r.structure.safe_mode && (
         <div className="lv-notice">
           <b>Safe mode · read without running code</b>
@@ -270,6 +372,8 @@ export function ModelView({ report: r, state, update, onFile }: PanelProps) {
           </div>
           <WindowList
             count={rows.length}
+            scroll={view.scroll ?? 0}
+            onScroll={(scroll) => change({ scroll })}
             render={(i) => {
               const l = rows[i],
                 name = str(l.name),
@@ -281,11 +385,12 @@ export function ModelView({ report: r, state, update, onFile }: PanelProps) {
                   aria-pressed={current === l}
                   onClick={() =>
                     l.group
-                      ? setOpen(
-                          expanded
+                      ? change({
+                          open: expanded
                             ? open.filter((k) => k !== name)
                             : [...open, name],
-                        )
+                          scroll: view.scroll,
+                        })
                       : update({ field: name })
                   }
                 >
@@ -307,7 +412,7 @@ export function ModelView({ report: r, state, update, onFile }: PanelProps) {
             }}
           />
           <div className="lv-tools lv-pager">
-            <b>Total · {fmt(layers.length)} tensors</b>
+            <b>Total · {fmt(r.stats.tensors ?? embedded.length)} tensors</b>
             <span>{fmt(r.stats.params)} parameters</span>
           </div>
         </div>
@@ -343,7 +448,9 @@ export function ModelView({ report: r, state, update, onFile }: PanelProps) {
                   <Facts items={obj(stats.coverage)} />
                 </>
               ) : (
-                <p>Values unavailable in this report</p>
+                <p>
+                  {str(current.reason) || 'Values unavailable in this report'}
+                </p>
               )}
             </div>
           )}

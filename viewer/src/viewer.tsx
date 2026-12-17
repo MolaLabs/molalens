@@ -5,6 +5,7 @@ import {
   Tabs,
   fmt,
   list,
+  num,
   obj,
   scope,
   size,
@@ -17,7 +18,7 @@ import {
 } from './core';
 import { Classes, Columns, DatasetView } from './data';
 import { ExportDialog } from './export';
-import { Checks, Graph, ModelView } from './model';
+import { Checks, Graph, ModelView, nonfinite } from './model';
 import { validateReport, type Report } from './schema';
 
 export function FileInspector({
@@ -145,20 +146,49 @@ function ReportChecks({ report, update, page }: PanelProps) {
   return (
     <Checks
       checks={report.checks}
-      inspect={
-        report.kind === 'dataset'
-          ? (name) =>
-              page || affected.has(name)
-                ? () =>
-                    update({
-                      tab: samples,
-                      query: { issue: name },
-                      scroll: 0,
-                      selection: undefined,
-                    })
-                : undefined
-          : undefined
-      }
+      action={(check) => {
+        const name = str(check.name);
+        if (report.kind === 'model') {
+          if (name !== 'Weights are finite') return;
+          const bad = check.status === 'fail';
+          const layers = list(report.structure.layers);
+          if (!layers.length) return;
+          const layer =
+            (bad ? layers.find(nonfinite) : layers.find((l) => l.reason)) ??
+            layers[0];
+          const showBad = bad && nonfinite(layer);
+          return {
+            label: showBad ? 'Show affected tensors →' : 'Inspect tensors →',
+            run: () =>
+              update({
+                tab: 'Layers',
+                field: str(layer.name),
+                query: {},
+                layers: { nonfinite: showBad, grouped: false },
+              }),
+          };
+        }
+        if (!affected.has(name) && (!page || num(check.count) <= 0)) return;
+        if (name === 'split leakage' && report.modalities.includes('image'))
+          return {
+            label: 'Compare splits →',
+            run: () =>
+              update({
+                tab: samples,
+                leakage: { query: { sort: 'path' } },
+              }),
+          };
+        return {
+          label: 'Show examples →',
+          run: () =>
+            update({
+              tab: samples,
+              query: { issue: name },
+              scroll: 0,
+              selection: undefined,
+            }),
+        };
+      }}
     />
   );
 }

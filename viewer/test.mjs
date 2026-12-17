@@ -112,15 +112,33 @@ try {
   await shot('19-lens-images');
   const pictures = await exportOne('lens-images.html');
   await button('Grid').click();
-  await button('Split leakage').click();
+  await button('Checks').click();
+  const leakCheck = page
+    .locator('.lv-result')
+    .filter({ hasText: 'split leakage' });
+  await leakCheck.getByText(/3 of 4 records.+Partial/).waitFor();
+  await button('Compare splits →').click();
   await page.getByText('Same image in two splits').waitFor();
+  await page.locator('.lv-duo .lv-card').nth(1).waitFor();
+  await button('Checks').click();
+  await page
+    .locator('.lv-result')
+    .filter({ hasText: 'missing file' })
+    .getByRole('button')
+    .click();
+  await page.getByText(/^1 match · indexed/).waitFor();
+  assert.equal(
+    await page.getByRole('combobox', { name: 'Issues' }).inputValue(),
+    'missing file',
+  );
+  console.log(
+    'Partial duplicate check, split comparison and missing file evidence',
+  );
   await load('tiny.parquet');
   await page.locator('button.lv-column').last().click();
   await button('Log').click();
   await shot('20-lens-tabular');
   const dataset = await exportOne('lens-dataset.html');
-  await button('Show matching rows →').click();
-  await page.getByText(/matches · indexed records/).waitFor();
   // Substitute the destination only. Use Chromium's temporary origin-private file system.
   await page.evaluate(() => {
     window.showSaveFilePicker = async () =>
@@ -128,6 +146,8 @@ try {
         create: true,
       });
   });
+  await button('Show matching rows →').click();
+  await page.getByText(/matches · indexed records/).waitFor();
   async function streamed(rows) {
     await button('All matching CSV ↓').click();
     await page.getByText(rows + ' records saved', { exact: true }).waitFor();
@@ -142,13 +162,35 @@ try {
   await page.getByRole('button', { name: /^score \[/ }).click();
   await page.getByText(/100 matches · indexed records/).waitFor();
   await streamed(100);
+  await button('Next ›').click();
+  await page.getByText('36 in this window · 100 matches').waitFor();
+  const selectedRow = page.locator('button.lv-row').nth(4);
+  await selectedRow.click();
+  const selectedId = await page
+    .locator('.lv-card .lv-tools code')
+    .first()
+    .textContent();
   await button('Spec').click();
   await button('Change').click();
   await page.getByLabel('label', { exact: true }).fill('score');
   await button('Confirm').click();
   await page.getByText('label · confirmed').waitFor();
-  await page.getByText(/Class counts and filters describe/).waitFor();
-  console.log('Confirmed local label');
+  await button('Rows').click();
+  await page.getByText(/The index changed/).waitFor();
+  await page.getByText('64 in this window · 100 matches').waitFor();
+  assert.equal(
+    await page.locator('.lv-card .lv-tools code').first().textContent(),
+    selectedId,
+  );
+  await button('Show selected record outside this window').click();
+  await page.getByText(/^1 match · indexed/).waitFor();
+  assert.equal(
+    await page.locator('.lv-card .lv-tools code').first().textContent(),
+    selectedId,
+  );
+  console.log(
+    'Reindexed confirmed role, reopened stale cursor and retained the selected row',
+  );
 
   await load('torch.pt');
   await shot('21-lens-model-safe-mode');
@@ -308,6 +350,38 @@ try {
     'item-259',
   );
   console.log('Indexed search: class 260 and column 260');
+  const header = Object.fromEntries(
+    Array.from({ length: 520 }, (_, i) => [
+      'weight_' + String(i).padStart(3, '0'),
+      { dtype: 'F32', shape: [1], data_offsets: [4 * i, 4 * i + 4] },
+    ]),
+  );
+  const meta = Buffer.from(JSON.stringify(header));
+  const bytes = Buffer.alloc(8 + meta.length + 520 * 4);
+  bytes.writeBigUInt64LE(BigInt(meta.length));
+  meta.copy(bytes, 8);
+  bytes.writeFloatLE(Number.NaN, 8 + meta.length + 8);
+  await writeFile(resolve(root, 'wide.safetensors'), bytes);
+  await load('wide.safetensors');
+  await page.getByText(/64 in this window · 520 of 520/).waitFor();
+  const layerSearch = page.getByPlaceholder('Find a layer or tensor');
+  await layerSearch.fill('weight_519');
+  await page.locator('button.lv-layer[title="weight_519"]').click();
+  await button('Spec').click();
+  await button('Layers').click();
+  assert.equal(await layerSearch.inputValue(), 'weight_519');
+  await page
+    .locator('button.lv-layer[title="weight_519"][aria-pressed=true]')
+    .waitFor();
+  await button('Checks').click();
+  await button('Show affected tensors →').click();
+  await page
+    .locator('button.lv-layer[title="weight_002"][aria-pressed=true]')
+    .waitFor();
+  assert.equal(await page.locator('button.lv-layer').count(), 1);
+  console.log(
+    'Indexed tensor 520, search restoration and nonfinite check evidence',
+  );
 
   const input = await page.locator('#lens-data').textContent();
   assert.equal(JSON.parse(input).local, true);

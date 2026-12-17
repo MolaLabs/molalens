@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from 'react';
 import {
   Choose,
   Facts,
@@ -18,51 +17,13 @@ import {
   strings,
   unique,
   type Data,
-  type Page,
   type PanelProps,
   type Query,
 } from './core';
 import { StreamMatches } from './stream';
 import { Images, SampleInspector } from './images';
 
-function usePage(page: PanelProps['page'], query: Query) {
-  const [window, setWindow] = useState<Page>(),
-    [error, setError] = useState(''),
-    [busy, setBusy] = useState(false);
-  const revision = useRef<string>(undefined);
-  const request = JSON.stringify({ ...query, limit: 64 });
-  useEffect(() => {
-    if (!page) return;
-    const abort = new AbortController();
-    setBusy(true);
-    setError('');
-    setWindow(undefined);
-    const timer = setTimeout(
-      () =>
-        page(
-          { ...JSON.parse(request), revision: revision.current },
-          abort.signal,
-        )
-          .then((result) => {
-            if (abort.signal.aborted) return;
-            revision.current = result.revision;
-            setWindow(result);
-          })
-          .catch((e) => {
-            if (!abort.signal.aborted) setError(String(e));
-          })
-          .finally(() => {
-            if (!abort.signal.aborted) setBusy(false);
-          }),
-      120,
-    );
-    return () => {
-      clearTimeout(timer);
-      abort.abort();
-    };
-  }, [request, page]);
-  return { window, busy, error, request };
-}
+import { usePage } from './page';
 
 function useCatalog(
   props: PanelProps,
@@ -73,32 +34,41 @@ function useCatalog(
   const local = list(report.stats[collection]);
   const view = state[collection] ?? {};
   const indexed = !!page && count > local.length && local.length >= 256;
-  const { window, busy, error } = usePage(indexed ? page : undefined, {
-    collection,
-    cursor: view.cursor,
-    q: view.search,
-    sort: 'name',
-    descending: view.order === 'Name Z–A',
-  });
+  const { window, busy, error, recovered } = usePage(
+    { report, page: indexed ? page : undefined },
+    {
+      collection,
+      cursor: view.cursor,
+      revision: view.revision,
+      q: view.search,
+      sort: 'name',
+      descending: view.order === 'Name Z–A',
+    },
+  );
   const go = (cursor?: string) =>
-    update({ [collection]: { ...view, cursor, scroll: 0 } });
+    update({
+      [collection]: { ...view, cursor, revision: window?.revision, scroll: 0 },
+    });
   const pager =
     indexed &&
     (busy || error ? (
       <p>{error || 'Loading…'}</p>
     ) : (
       window && (
-        <Pager
-          description={
-            fmt(window.items.length) +
-            ' in this window · ' +
-            fmt(window.count) +
-            ' indexed ' +
-            collection
-          }
-          prev={!!window.previous && (() => go(window.previous))}
-          next={!!window.next && (() => go(window.next))}
-        />
+        <>
+          {recovered && <p role="status">{recovered}</p>}
+          <Pager
+            description={
+              fmt(window.items.length) +
+              ' in this window · ' +
+              fmt(window.count) +
+              ' indexed ' +
+              collection
+            }
+            prev={!!window.previous && (() => go(window.previous))}
+            next={!!window.next && (() => go(window.next))}
+          />
+        </>
       )
     ));
   return { source: indexed ? (window?.items ?? []) : local, pager, indexed };
@@ -123,8 +93,8 @@ export function Columns(props: PanelProps) {
   const rows = source.filter(
     (c) =>
       (catalog.indexed || matches(str(c.name), q)) &&
-      (!role || c.role === role) &&
-      (!type || c.type === type),
+      (catalog.indexed || !role || c.role === role) &&
+      (catalog.indexed || !type || c.type === type),
   );
   if (order && !catalog.indexed)
     rows.sort((a, b) =>
@@ -652,11 +622,11 @@ export function DatasetView(props: PanelProps) {
   const query = leak
     ? { ...leak.query, issue: 'split leakage' }
     : (state.query ?? {});
-  const selected = useRef(state.selection);
-  const { window, busy, error, request } = usePage(page, {
-    ...query,
-    selected: leak ? undefined : selected.current,
-  });
+  const { window, busy, error, recovered, request } = usePage(
+    props,
+    query,
+    leak ? undefined : state.selection,
+  );
   const { items: rows, count } = page
     ? (window ?? { items: [], count: 0 })
     : embedded(r.previews, query);
@@ -686,6 +656,7 @@ export function DatasetView(props: PanelProps) {
   ]);
   const issues = unique([
     query.issue ?? '',
+    ...r.checks.filter((c) => num(c.count) > 0).map((c) => str(c.name)),
     ...all.flatMap((i) => strings(i.issues)),
   ]);
   const sort = ['path', 'split', 'length'],
@@ -809,6 +780,7 @@ export function DatasetView(props: PanelProps) {
                     fmt(r.previews.length) +
                     ' available')}
         </span>
+        {recovered && <small role="status">{recovered}</small>}
         {pinned && (
           <button onClick={() => filter({ q: str(pinned.id) })}>
             Show selected record outside this window
@@ -855,9 +827,14 @@ export function DatasetView(props: PanelProps) {
             rows.length + ' in this window · ' + fmt(count) + ' matches'
           }
           prev={
-            !!window.previous && (() => filter({ cursor: window.previous }))
+            !!window.previous &&
+            (() =>
+              filter({ cursor: window.previous, revision: window.revision }))
           }
-          next={!!window.next && (() => filter({ cursor: window.next }))}
+          next={
+            !!window.next &&
+            (() => filter({ cursor: window.next, revision: window.revision }))
+          }
         />
       )}
     </>

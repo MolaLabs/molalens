@@ -70,12 +70,13 @@ function App({ start }: { start: Start }) {
     return {
       [state.active ?? 0]: {
         ...state,
-        query: { ...state.query, cursor: undefined },
-        columns: { ...state.columns, cursor: undefined },
-        classes: { ...state.classes, cursor: undefined },
+        query: { ...state.query, cursor: undefined, revision: undefined },
+        columns: { ...state.columns, cursor: undefined, revision: undefined },
+        classes: { ...state.classes, cursor: undefined, revision: undefined },
+        layers: { ...state.layers, cursor: undefined, revision: undefined },
         leakage: leakage && {
           ...leakage,
-          query: { ...leakage.query, cursor: undefined },
+          query: { ...leakage.query, cursor: undefined, revision: undefined },
         },
       },
     };
