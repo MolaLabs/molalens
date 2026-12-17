@@ -74,6 +74,7 @@ def inspect(
     progress=None,
     streams=None,
     column=None,
+    roles=None,
 ):
     """Inspect a bounded sample or scan all rows into a new revision."""
     if not 1 <= limit <= 1_000_000 or not 0 <= seed < 2**64 or max_characters < 1:
@@ -128,6 +129,11 @@ def inspect(
         aggregate = DatasetSummary()
         count = 0
         args = {"adapter": adapter} if adapter else {}
+        if roles:
+            if producer is tables.records:
+                args["roles"] = roles
+            else:
+                report["warnings"].append("Column assignments require a table.")
         if streams:
             if producer is not tables.records:
                 raise ValueError("This reader requires a local file")
@@ -205,7 +211,8 @@ def inspect(
         )
         spec.setdefault("label", None)
         spec.setdefault("licence", None)
-        spec.setdefault("inferred", {}).update(label=spec["label"])
+        if not settings.get("roles"):
+            spec.setdefault("inferred", {}).update(label=spec["label"])
         spec["measured"] = {
             "fields": fields,
             "classes": spec["classes"],

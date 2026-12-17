@@ -308,3 +308,96 @@ def test_native_column_distribution_keeps_integer_bounds_and_missing_values(tmp_
     assert text["p50"] == 1
     assert text["max"] == 2
     assert sum(bin["count"] for bin in text["histogram"]) == 3
+
+
+def test_role_assignments_refresh_the_index_and_evidence(tmp_path):
+    import molalens
+
+    file = tmp_path / "events.csv"
+    file.write_text(
+        "label,split,id,result,phase,key\n"
+        "old,x,A,cat,train,K1\nold,x,A,cat,test,K1\nold,x,B,dog,test,K2\n"
+    )
+    output = tmp_path / "index"
+    before = molalens.inspect(file, output=output)
+    assignments = {"label": "result", "split": "phase", "id": "key"}
+    report = molalens.inspect(file, roles=assignments, output=output)
+    assert report["settings"]["roles"] == assignments
+    for role, name in assignments.items():
+        assert report["spec"][role] == name
+        assert report["spec"]["inferred"][role] == role
+    roles = {f["name"]: f["role"] for f in report["spec"]["fields"]}
+    assert roles == {
+        "label": "feature",
+        "split": "feature",
+        "id": "feature",
+        "result": "label",
+        "phase": "split",
+        "key": "id",
+    }
+    assert report["spec"]["classes"] == ["cat", "dog"]
+    assert report["stats"]["splits"] == {"train": 1, "test": 2}
+    assert [r["id"] for r in report["previews"]] == [
+        r["id"] for r in before["previews"]
+    ]
+    assert len({r["hash"] for r in before["previews"]}) == 3
+    assert len({r["hash"] for r in report["previews"]}) == 2
+    checks = {c["name"]: c for c in report["checks"]}
+    assert checks["split leakage"]["count"] == 2
+    assert (
+        index.page(output, label="cat", issue="split leakage", split="test")["count"]
+        == 1
+    )
+    assert index.page(output, label="old")["count"] == 0
+
+
+@pytest.mark.parametrize(
+    "requests",
+    [
+        {"label": "no such field"},
+        {"label": "id", "split": "id"},
+        {"id": 42},
+        {"label": ["x"]},
+    ],
+)
+def test_bad_role_assignments_leave_the_original_profile(tmp_path, requests):
+    import molalens
+
+    file = tmp_path / "events.csv"
+    file.write_text("label,split,id\ncat,test,A\ndog,train,B\n")
+    before = molalens.inspect(file)
+    after = molalens.inspect(file, roles=requests)
+    assert after["warnings"] and not before["warnings"]
+    assert "roles" not in after["settings"]
+    for field in ("checks", "spec", "stats", "previews"):
+        assert after[field] == before[field]
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+def test_roles_reach_both_range_readers(tmp_path, streaming):
+    from molalens.ranges import inspect_ranges
+
+    file = tmp_path / "rows.csv"
+    prefix = b"label,result,phase\n"
+    body = b"old,cat,train\nold,dog,test\n"
+    file.write_bytes(prefix + body * (250000 if streaming else 1))
+    with file.open("rb") as stream:
+        stream.size = file.stat().st_size
+
+        def read(index, start, length):
+            assert index == 0
+            stream.seek(start)
+            return stream.read(length)
+
+        report = inspect_ranges(
+            [file.name],
+            [stream],
+            read,
+            budget=4 * 1024**2,
+            limit=2,
+            roles={"label": "result", "split": "phase"},
+        )
+    assert report["spec"]["classes"] == ["cat", "dog"]
+    assert report["spec"]["splits"] == ["test", "train"]
+    assert report["spec"]["inferred"]["label"] == "label"
+    assert report["settings"]["roles"] == {"label": "result", "split": "phase"}

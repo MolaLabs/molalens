@@ -287,7 +287,60 @@ def _turns(values, key, issues):
     return turns
 
 
-def records(root, paths, report, full, seed, limit, adapter=None, streams=None):
+def _assign(names, report, requested):
+    spec = report["spec"]
+    inferred = {}
+    for name in names:
+        role = dataset_role(name)
+        if role != "feature":
+            inferred.setdefault(role, name)
+
+    keys = ("label", "split", "id")
+    applied = {}
+    if requested:
+        if not isinstance(requested, dict) or set(requested) - set(keys):
+            report["warnings"].append(
+                "Unsupported column role. Use label, split or id."
+            )
+        if isinstance(requested, dict):
+            for role in keys:
+                if role not in requested:
+                    continue
+                name = requested[role]
+                if not isinstance(name, str) or not name or name not in names:
+                    report["warnings"].append(
+                        f"Unknown column for {role}. Ignoring this assignment."
+                    )
+                else:
+                    applied[role] = name
+            repeated = {
+                v for v in applied.values() if list(applied.values()).count(v) > 1
+            }
+            if repeated:
+                report["warnings"].append(
+                    "A column cannot have multiple roles. Ignoring conflicting assignments."
+                )
+                applied = {k: v for k, v in applied.items() if v not in repeated}
+
+    assigned = dict(applied)
+    declared = spec.get("declared", {})
+    for source in (declared, inferred):
+        for role in (*keys, "text", "chat"):
+            name = source.get(role)
+            if role not in assigned and name in names and name not in assigned.values():
+                assigned[role] = name
+    if applied:
+        report["settings"]["roles"] = applied
+        spec.update({role: assigned.get(role) for role in keys})
+        spec.setdefault("inferred", {}).update(
+            {role: inferred.get(role) for role in keys}
+        )
+    return assigned
+
+
+def records(
+    root, paths, report, full, seed, limit, adapter=None, streams=None, roles=None
+):
     structure = report["structure"]
     fmt = structure["format"].lower()
     files = (
@@ -311,8 +364,7 @@ def records(root, paths, report, full, seed, limit, adapter=None, streams=None):
     columns = {}
     conflicts = set()
     lengths = Column("length", pa.int64(), seed, 8192, "length")
-    roles = {}
-    declared = report["spec"].get("declared", {})
+    requested, roles = roles, {}
     count = 0
     for name, start, batch, group in _scan(
         files, fmt, seed, full, limit, structure, adapter
@@ -324,15 +376,10 @@ def records(root, paths, report, full, seed, limit, adapter=None, streams=None):
             raise ValueError("Schema changed between batches or shards")
         if not columns:
             capacity = max(128, min(16384, 500000 // max(1, len(names))))
+            roles = _assign(names, report, requested)
+            by_name = {value: key for key, value in roles.items()}
             for field in batch.schema:
-                role = dataset_role(field.name)
-                if field.name == declared.get("label"):
-                    role = "label"
-                if role != "feature":
-                    if role in roles:
-                        role = "feature"
-                    else:
-                        roles[role] = field.name
+                role = by_name.get(field.name, "feature")
                 columns[field.name] = Column(
                     field.name, field.type, seed, capacity, role
                 )
@@ -393,6 +440,8 @@ def records(root, paths, report, full, seed, limit, adapter=None, streams=None):
             yield item
         if sizes:
             lengths.add(pa.array(sizes, type=pa.int64()))
+    if requested and not columns:
+        report["warnings"].append("No columns available to apply the requested roles.")
     if structure.pop("exhausted", False):
         structure["rows"] = count
     if conflicts:

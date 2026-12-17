@@ -229,8 +229,22 @@ class Workspace:
         ):
             raise ValueError("Invalid confirmation")
         report = self.reports[active]
+        confirmed = portable(values)
+        if report["kind"] == "dataset" and report["spec"].get("fields"):
+            roles = {
+                key: confirmed[key]
+                for key in ("label", "split", "id")
+                if isinstance(confirmed.get(key), str) and confirmed[key]
+            }
+            if roles != report["settings"].get("roles", {}):
+                path = self.paths[active]
+                if self.fingerprint(path) != self.fingerprints[active]:
+                    raise ValueError(
+                        "Source changed. Reopen it before confirming fields."
+                    )
+                report = inspect(path, output=self.cache / str(active), roles=roles)
         self.reports[active] = report | {
-            "spec": report["spec"] | {"confirmed": portable(values)}
+            "spec": report["spec"] | {"confirmed": confirmed}
         }
         return self.reports[active]
 

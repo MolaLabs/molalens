@@ -27,6 +27,7 @@ def inspect_ranges(
     limit=1000,
     partial=False,
     output=None,
+    roles=None,
 ):
     """Use read(index, start, length) for metadata and selected original bytes."""
     if len(set(names)) != len(files) or len(names) != len(files):
@@ -62,6 +63,7 @@ def inspect_ranges(
             report = inspect(
                 root / names[0] if len(files) == 1 and "/" not in names[0] else root,
                 output=output,
+                roles=roles,
                 full=full,
                 limit=limit,
             )
@@ -124,6 +126,8 @@ def inspect_ranges(
                 in {"." + fmt, ".pq" if fmt == "parquet" else "." + fmt}
                 for n in names
             ):
+                for stream in files:
+                    stream.seek(0)
                 report = datasets.inspect(
                     root,
                     report,
@@ -131,6 +135,7 @@ def inspect_ranges(
                     full=full,
                     limit=limit,
                     streams=dict(zip(names, files)),
+                    roles=roles,
                 )
             else:
                 report["warnings"].append(

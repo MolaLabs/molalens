@@ -118,6 +118,29 @@ def test_workspace_confirms_without_changing_inference(tmp_path):
     assert changed.reports[0]["spec"]["confirmed"] == {}
 
 
+def test_workspace_reindexes_confirmed_columns(tmp_path):
+    path = tmp_path / "table.csv"
+    path.write_text("label,category,fold\n1,bus,train\n1,bus,test\n")
+    ws = Workspace([path], tmp_path, tmp_path / ".index")
+    before = ws.post("page", {"active": 0})
+    roles = {"label": "category", "split": "fold"}
+    report = ws.post("confirm", {"active": 0, "values": roles})
+    assert report["spec"]["classes"] == ["bus"]
+    assert report["spec"]["splits"] == ["test", "train"]
+    leakage = next(c for c in report["checks"] if c["name"] == "split leakage")
+    assert leakage["count"] == 2
+    query = {"active": 0, "label": "bus", "split": "train"}
+    assert ws.post("page", dict(query))["count"] == 1
+    assert ws.post("page", dict(query, revision=before["revision"]))["count"] == 0
+    ws.save({})
+    reopened = Workspace([ws.saved], None, tmp_path / ".index2")
+    assert reopened.post("page", dict(query))["count"] == 1
+    path.write_text("label,category,fold\n2,car,test\n")
+    with pytest.raises(ValueError, match="Source changed"):
+        ws.confirm(0, {"label": "label"})
+    assert ws.post("page", dict(query))["count"] == 1
+
+
 def test_folder_edits_clear_confirmation(tmp_path):
     folder = tmp_path / "train"
     folder.mkdir()

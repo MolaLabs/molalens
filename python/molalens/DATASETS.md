@@ -14,6 +14,20 @@ if window["next"]:
                 cursor=window["next"], limit=20)
 ```
 
+Assign column roles by exact field name when an inferred choice is wrong.
+
+```python
+report = lens.inspect(
+    "train.csv",
+    roles={"label": "outcome", "split": "phase", "id": "record_key"},
+    output="train-index",
+)
+print(report["spec"]["inferred"])
+print(report["settings"]["roles"])
+```
+
+Lens applies valid assignments before computing classes, split counts, duplicate hashes and leakage checks. The index keeps stable sample IDs based on path and locator. Unknown columns and conflicting assignments produce warnings and leave the affected roles at their defaults. Only applied assignments appear in `settings.roles`.
+
 Use `full=True` to scan all records. CSV, TSV and JSONL use prefixes. Parquet samples prefixes from shuffled row groups. Image folders sample paths without replacement. Missing values and nonfinite numbers have separate counts. Lengths count Unicode code points in message content, excluding role names and separators. Histograms use half-open bins except the inclusive upper bound of the last bin. Quantiles and distributions state how many values entered the Rust reservoir.
 
 The Rust reader counts each class and issue once per record. Instance counts include repeated annotations. Split leakage requires at least two observed splits, and a passing duplicate check requires hashes for every record. A sampled check can identify a failure. Without complete evidence, the absence of a match stays unknown.
