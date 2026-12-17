@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 from itertools import islice
 from pathlib import Path
 
@@ -15,9 +14,8 @@ from ._tensors import (
     coverage,
     distance,
     measure,
+    resolve,
     selected_file,
-    storages,
-    tensor,
 )
 
 _MAX_LAYERS = 16384
@@ -255,71 +253,33 @@ def _load(
                 report["structure"] = {
                     k: v
                     for k, v in info.items()
-                    if k not in ("members", "layers", "storage_order")
+                    if k
+                    not in ("members", "layers", "storage_order", "directory_offset")
                 }
             elif info["format"] != report["structure"]["format"]:
                 raise ValueError("Shard formats disagree")
-        try:
-            storage = {} if source else storages(file, info)
-        except (ValueError, OSError, OverflowError) as exc:
-            storage = {}
-            report["warnings"].append(
-                str(exc) if isinstance(exc, ValueError) else "Cannot read storage"
-            )
         items = info.get("layers", [])
         if len(layers) + len(items) > _MAX_LAYERS:
             raise ValueError("Model exceeds the tensor limit")
-        shards.append(
-            {
-                "path": name,
-                "tensors": len(items),
-                "size_bytes": source.size if source else file.stat().st_size,
-            }
-        )
-        for item in items:
-            key = item["name"]
+        size = source.size if source else file.stat().st_size
+        shards.append({"path": name, "tensors": len(items), "size_bytes": size})
+        if not items:
+            continue
+        rows, resolved = resolve(file, name, size, info, folder, source)
+        for row in rows:
+            key = row["name"]
             if key in seen:
                 raise ValueError("Duplicate tensor name")
             seen.add(key)
             if index is not None and index.get(key) != name:
                 raise ValueError("Unexpected tensor in shard")
-            shape = item["shape"]
-            if len(shape) > 32 or any(
-                type(n) is not int or n < 0 or n > 2**53 - 1 for n in shape
-            ):
-                raise ValueError("Invalid tensor shape")
-            count = math.prod(shape)
-            if count > 2**53 - 1:
-                raise ValueError("Oversized tensor shape")
-            layer = {
-                k: item[k]
-                for k in (
-                    "name",
-                    "shape",
-                    "dtype",
-                    "storage",
-                    "stride",
-                    "storage_offset",
-                )
-                if k in item
-            }
-            layer.update(path=name, params=count)
-            layers.append(layer)
-            try:
-                ref = tensor(file, item, storage, allow_external=folder, remote=source)
-                tensors[key] = ref
-                if ref.path != file:
-                    layer["external"] = ref.path.relative_to(path).as_posix()
-            except (ValueError, OverflowError, OSError) as exc:
-                layer["reason"] = (
-                    str(exc)
-                    if isinstance(exc, ValueError)
-                    else "Cannot read tensor storage"
-                )
+        layers.extend(rows)
+        tensors.update(resolved)
     if index is not None and seen != index.keys():
         raise ValueError("Shard index names a missing tensor")
     info = report["structure"]
     info.pop("members", None)
+    info.pop("directory_offset", None)
     info.pop("storage_order", None)
     info["shards"] = shards
     report["warnings"] = list(dict.fromkeys(report["warnings"]))
@@ -365,7 +325,7 @@ def inspect(
         name = layer["name"]
         if name in tensors:
             item = tensors[name]
-            if item.remote and not item.remote.fits(item.count, item.width, full):
+            if item.remote and not item.remote.available(*item.layout.cost(full)):
                 layer["reason"] = "Tensor sample exceeds the remaining read budget"
                 continue
             try:

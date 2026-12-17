@@ -48,8 +48,9 @@ CREATE TABLE metadata(body TEXT);
 
 
 class Records:
-    def __init__(self, db: sqlite3.Connection):
+    def __init__(self, db: sqlite3.Connection, *, searchable: bool = True):
         self.db = db
+        self.searchable = searchable
 
     def add(self, item: dict[str, Any], collection: str = "examples") -> None:
         if collection == "examples":
@@ -61,13 +62,23 @@ class Records:
         body = encode(item)
         if len(body.encode()) > 1024 * 1024:
             raise ValueError("A record exceeds the 1 MiB index limit.")
-        search = encode(
-            [
-                item[key]
-                for key in ("id", "name", "path", "labels", "text", "turns", "values")
-                if key in item
-            ]
-        )
+        search = None
+        if self.searchable:
+            search = encode(
+                [
+                    item[key]
+                    for key in (
+                        "id",
+                        "name",
+                        "path",
+                        "labels",
+                        "text",
+                        "turns",
+                        "values",
+                    )
+                    if key in item
+                ]
+            ).casefold()
         self.db.execute(
             "INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (
@@ -80,7 +91,7 @@ class Records:
                 item.get("name", item.get("path", "")),
                 item.get("params") or 0,
                 item.get("hash"),
-                search.casefold(),
+                search,
                 body,
             ),
         )

@@ -401,3 +401,60 @@ def test_roles_reach_both_range_readers(tmp_path, streaming):
     assert report["spec"]["splits"] == ["test", "train"]
     assert report["spec"]["inferred"]["label"] == "label"
     assert report["settings"]["roles"] == {"label": "result", "split": "phase"}
+
+
+def test_measured_text_matches_the_rust_prefix(tmp_path):
+    path = tmp_path / "chat.jsonl"
+    rows = [
+        {"messages": [{"role": "user", "content": "🐟你好"}], "split": "train"},
+        {"messages": [{"role": "bot", "content": ""}], "split": "test"},
+    ]
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows))
+    probe_result = probe(path)
+    scope = probe_result["structure"]["prefix"]
+    assert scope["processed"] == probe_result["structure"]["rows"] == 2
+    assert scope["splits"] == ["test", "train"]
+    result = datasets.inspect(path, probe_result, full=True)
+    observed = scope["text"]
+    assert (
+        observed["characters"] == sum(row["length"] for row in result["previews"]) == 3
+    )
+    check = next(c for c in result["checks"] if c["name"] == "empty turn")
+    assert observed["affected"]["empty turn"] == check["count"] == 1
+
+
+def test_prefix_ignores_clipped_row_but_rejects_malformed_input(tmp_path):
+    path = tmp_path / "records.jsonl"
+    path.write_text('{"text":"short"}\n{"text":"' + "🐟" * 20000 + '"}\n')
+    result = probe(path)
+    assert result["structure"]["prefix"]["processed"] == 1
+    assert result["structure"]["rows"] is None
+    assert not result["structure"]["prefix"]["complete"]
+    path.write_text('{"text":"short"}\n{"text":')
+    with pytest.raises(ValueError, match="Invalid JSONL"):
+        probe(path)
+
+
+def test_folder_evidence_uses_relative_paths():
+    result = folder(FIXTURES / "classes")
+    assert result["spec"]["inferred"]["splits"] == ["test", "train", "val"]
+    assert result["structure"]["format"] == "imagefolder"
+    result = folder(FIXTURES / "coco")
+    assert result["structure"]["format"] == "coco"
+    assert result["structure"]["representative"]["annotations"] == "annotations.json"
+    assert len(result["candidates"]) == 2
+
+
+def test_nested_parquet_fields_do_not_become_columns(tmp_path):
+    import pyarrow as pa
+
+    path = tmp_path / "chat.parquet"
+    messages = [{"role": "user", "content": "Hello"}]
+    pq.write_table(pa.table({"id": [0], "messages": [messages]}), path)
+    result = probe(path)
+    assert result["structure"]["fields"] == [
+        {"name": "id", "type": "int64"},
+        {"name": "messages", "type": "list"},
+    ]
+    report = datasets.inspect(path, result, full=True)
+    assert report["previews"][0]["turns"] == messages

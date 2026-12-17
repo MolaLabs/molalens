@@ -8,6 +8,16 @@ fn dataset_role(name: &str) -> &'static str {
     dataset::role(name)
 }
 
+#[pyfunction]
+fn image_roles(path: &str) -> (Option<&str>, Option<&str>) {
+    dataset::image_roles(path)
+}
+
+#[pyfunction]
+fn text_record(encoded: &str, chat: bool, max_characters: u64) -> PyResult<String> {
+    lens_reader::text::record(encoded, chat, max_characters).map_err(PyValueError::new_err)
+}
+
 #[pyclass]
 struct DatasetSummary(Summary);
 
@@ -73,6 +83,8 @@ fn dataset_distribution(values: PyReadonlyArrayDyn<'_, f64>, finite: u64) -> PyR
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(dataset_role, m)?)?;
+    m.add_function(wrap_pyfunction!(image_roles, m)?)?;
+    m.add_function(wrap_pyfunction!(text_record, m)?)?;
     m.add_class::<DatasetSummary>()?;
     m.add_class::<DatasetHistogram>()?;
     m.add_function(wrap_pyfunction!(dataset_distribution, m)?)

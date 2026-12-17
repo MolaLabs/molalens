@@ -15,6 +15,7 @@ from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
 
 import numpy as np
+from moladata import _data
 from moladata.sources import IMAGE_SUFFIXES
 from PIL import Image, ImageOps
 
@@ -22,7 +23,6 @@ from .index import sample
 
 _MAX_BYTES = 32 * 1024 * 1024
 _MAX_PIXELS = 20_000_000
-_SPLITS = {"train", "test", "val", "valid", "validation", "training", "testing"}
 _RENDER = threading.BoundedSemaphore(2)
 
 
@@ -395,16 +395,8 @@ class Joins:
 
 
 def _record(root, name, joins, preview, archive):
-    path = PurePosixPath(name)
-    split = next(
-        (folder for folder in path.parts[:-1] if folder.lower() in _SPLITS), None
-    )
-    label = path.parent.name
-    labels = (
-        [label]
-        if label and label != split and label.lower() not in {"images", "photos"}
-        else []
-    )
+    split, label = _data.image_roles(name)
+    labels = [label] if label else []
     item = sample(name, {"archive": root.name, "member": name} if archive else {})
     if name in joins.labels:
         row = joins.labels[name]

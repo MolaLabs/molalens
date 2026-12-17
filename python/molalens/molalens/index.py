@@ -185,7 +185,7 @@ class Index(Records):
 
 
 @contextmanager
-def build(output, report):
+def build(output, report, *, compact=False):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(output) if output is not None else Path(temp)
         revision = uuid.uuid4().hex
@@ -193,7 +193,8 @@ def build(output, report):
         folder.mkdir(parents=True, mode=0o700)
         with closing(sqlite3.connect(folder / "index.sqlite")) as db:
             db.executescript(TABLES)
-            index = Index(db)
+            # The worker streams JSON to Board, which constructs its own search index.
+            index = Index(db, searchable=not compact)
             yield index
             if report.get("kind") != "model":
                 report["previews"] = list(index.previews())

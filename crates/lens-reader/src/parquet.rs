@@ -114,14 +114,29 @@ impl<'a> Compact<'a> {
             return Err("Invalid or oversized Parquet schema");
         }
         let mut fields = vec![];
+        let mut parents: Vec<u64> = vec![];
+        let mut names = std::collections::BTreeSet::new();
         for i in 0..n {
+            while parents.last() == Some(&0) {
+                parents.pop();
+            }
+            if i > 0 {
+                *parents.last_mut().ok_or("Excess Parquet schema elements")? -= 1;
+            }
             let mut id = 0;
             let mut dtype = None;
+            let mut children = 0;
+            let mut converted = None;
             let mut name = None;
             loop {
                 match (self.field(&mut id)?, id) {
                     (0, _) => break,
                     (5, 1) => dtype = Some(self.int()?),
+                    (5, 5) => {
+                        children =
+                            u64::try_from(self.int()?).map_err(|_| "Invalid Parquet child count")?
+                    }
+                    (5, 6) => converted = Some(self.int()?),
                     (8, 4) => {
                         let len = self.var()?;
                         if len > 1024 {
@@ -135,8 +150,15 @@ impl<'a> Compact<'a> {
                     (t, _) => self.skip(t, 0)?,
                 }
             }
-            if i > 0 {
-                let t = dtype
+            if children > n || parents.len() > 64 || (children != 0 && dtype.is_some()) {
+                return Err("Invalid Parquet schema tree");
+            }
+            if parents.len() == 1 {
+                let name = name.ok_or("Missing column name")?;
+                if !names.insert(name.to_owned()) {
+                    return Err("Duplicate Parquet columns");
+                }
+                let physical = dtype
                     .and_then(|v| {
                         [
                             "bool", "int32", "int64", "int96", "float32", "float64", "bytes",
@@ -146,8 +168,20 @@ impl<'a> Compact<'a> {
                         .copied()
                     })
                     .unwrap_or("group");
-                fields.push(json!({"name":name.ok_or("Missing column name")?,"type":t}));
+                let t = match (physical, converted) {
+                    ("group", Some(3)) => "list",
+                    ("group", Some(1)) => "map",
+                    ("bytes", Some(0)) => "string",
+                    _ => physical,
+                };
+                fields.push(json!({"name":name,"type":t}));
             }
+            if children > 0 {
+                parents.push(children);
+            }
+        }
+        if parents.iter().any(|&left| left != 0) {
+            return Err("Incomplete Parquet schema tree");
         }
         Ok(fields)
     }

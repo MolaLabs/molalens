@@ -8,6 +8,7 @@ import random
 from pathlib import Path
 
 import pyarrow as pa
+from moladata import _data
 from moladata._data import DatasetHistogram, dataset_distribution, dataset_role
 from moladata.dataset import Field, frequencies
 from moladata.sources import read
@@ -128,8 +129,11 @@ def _objects(rows):
 
 def _batches(path, fmt):
     if fmt in ("jsonl", "ndjson"):
-        with path.open("rb") as stream:
-            yield from _objects(_json_rows(stream))
+        if isinstance(path, Path):
+            with path.open("rb") as stream:
+                yield from _objects(_json_rows(stream))
+        else:
+            yield from _objects(_json_rows(path))
     elif fmt in ("csv", "tsv"):
         options = csv.ParseOptions(
             delimiter="\t" if fmt == "tsv" else ",", newlines_in_values=True
@@ -264,29 +268,6 @@ def _scan(paths, fmt, seed, full, limit, structure, adapter):
     structure["exhausted"] = True
 
 
-def _turns(values, key, issues):
-    conversation = values.get(key)
-    turns = []
-    if not isinstance(conversation, list):
-        issues.append("invalid conversation")
-        return turns
-    for part in conversation:
-        if not isinstance(part, dict):
-            issues.append("invalid turn")
-            continue
-        role = part.get("role", part.get("from"))
-        content = part.get("content", part.get("value"))
-        if not isinstance(role, str) or not isinstance(content, str):
-            issues.append("invalid turn")
-            continue
-        turns.append({"role": role, "content": content})
-        if not content.strip():
-            issues.append("empty turn")
-    if not turns:
-        issues.append("empty conversation")
-    return turns
-
-
 def _assign(names, report, requested):
     spec = report["spec"]
     inferred = {}
@@ -419,23 +400,20 @@ def records(
             if missing:
                 issues.append("empty value")
                 item["stats"]["missing"] = missing
-            if "chat" in roles:
-                item["turns"] = _turns(row, roles["chat"], issues)
-                size = sum(len(t["content"]) for t in item["turns"])
-            elif "text" in roles:
-                text = row[roles["text"]]
-                if not isinstance(text, str):
-                    issues.append("invalid text")
-                    text = ""
-                item["text"] = text
-                size = len(text)
-            else:
-                size = None
-            if size is not None:
-                sizes.append(size)
-                item["length"] = item["stats"]["length"] = size
-                if size > report["settings"].get("max_characters", 8192):
-                    issues.append("long text")
+            if "chat" in roles or "text" in roles:
+                chat = "chat" in roles
+                key = roles["chat" if chat else "text"]
+                content = json.loads(
+                    _data.text_record(
+                        json.dumps(row[key], ensure_ascii=False, allow_nan=False),
+                        chat,
+                        report["settings"]["max_characters"],
+                    )
+                )
+                issues.extend(content.pop("issues"))
+                sizes.append(content["length"])
+                item["stats"]["length"] = content["length"]
+                item.update(content)
             count += 1
             yield item
         if sizes:

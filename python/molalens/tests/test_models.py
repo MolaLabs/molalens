@@ -327,7 +327,7 @@ def test_safetensors_ranges_above_four_gib(tmp_path):
 
 
 def test_native_diff_across_chunk_boundary_and_strided_torch(tmp_path):
-    from molalens._tensors import measure, tensor
+    from molalens._tensors import measure, resolve
 
     x = np.zeros(65539, dtype="f4")
     x[0] = 3
@@ -343,7 +343,8 @@ def test_native_diff_across_chunk_boundary_and_strided_torch(tmp_path):
     assert row["status"] == "changed"
 
     data = tmp_path / "data.bin"
-    data.write_bytes(np.arange(12, dtype="<f4").tobytes())
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("weights/data/x", np.arange(12, dtype="<f4").tobytes())
     layer = {
         "shape": [4, 3],
         "stride": [1, 4],
@@ -352,7 +353,20 @@ def test_native_diff_across_chunk_boundary_and_strided_torch(tmp_path):
         "storage_offset": 0,
         "storage_elements": 12,
     }
-    ref = tensor(data, layer, {"x": {"offset": 0, "length": 48}}, allow_external=False)
+    info = {
+        "layers": [layer | {"name": "weight"}],
+        "members": [
+            {
+                "path": "weights/data/x",
+                "local_header": 0,
+                "compressed": 48,
+                "length": 48,
+                "method": 0,
+            }
+        ],
+    }
+    _, tensors = resolve(data, data.name, data.stat().st_size, info, False, None)
+    ref = tensors["weight"]
     assert measure(ref, True, 42)["mean"] == 5.5
     [chunk] = ref.chunks(False, 42)
     assert np.frombuffer(chunk, dtype="<f4").tolist() == [
@@ -478,3 +492,66 @@ def test_large_gguf_ieee_and_quantized_weight_ranges(tmp_path):
             assert layer["stats"]["zeros"] == 16384
             assert len(calls) == 18
             assert max(offset for _, offset, _ in calls) > 2**31
+
+
+def test_torch_zip_late_members_and_local_name_mismatch(tmp_path):
+    source = _file("torch.pt")
+    path = tmp_path / "weights.pt"
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(path, "w") as archive:
+        for i in range(35):
+            archive.writestr(f"torch/meta/{i}", b"entry")
+        for member in src.namelist():
+            archive.writestr(member, src.read(member))
+    info = probe(path)["structure"]
+    data = next(m for m in info["members"] if "/data/" in m["path"])
+    assert "offset" not in data
+    assert _inspect(path)["structure"]["layers"][0]["stats"]["mean"] == 5.5
+    with path.open("r+b") as stream:
+        stream.seek(data["local_header"] + 30 + len(data["path"].encode()) - 1)
+        stream.write(b"z")
+    [layer] = _inspect(path)["structure"]["layers"]
+    assert layer["reason"] == "Invalid ZIP local header"
+    assert "stats" not in layer
+
+
+@pytest.mark.parametrize("invalid", ["byteorder", "compression"])
+def test_torch_unreadable_storage_is_explicit(tmp_path, invalid):
+    path = tmp_path / "weights.pt"
+    with (
+        zipfile.ZipFile(_file("torch.pt")) as src,
+        zipfile.ZipFile(path, "w") as archive,
+    ):
+        for member in src.namelist():
+            data = src.read(member)
+            if invalid == "byteorder" and member.endswith("/byteorder"):
+                data = b"big"
+            compressed = invalid == "compression" and "/data/" in member
+            archive.writestr(
+                member,
+                data,
+                compress_type=zipfile.ZIP_DEFLATED
+                if compressed
+                else zipfile.ZIP_STORED,
+            )
+    report = _inspect(path)
+    [layer] = report["structure"]["layers"]
+    assert layer["reason"] == (
+        "Unsupported tensor byte order"
+        if invalid == "byteorder"
+        else "Missing or compressed Torch storage"
+    )
+    assert report["coverage"]["values"]["processed"] == 0
+    assert report["checks"][0]["status"] == "unknown"
+
+
+def test_real_torch_strided_views_and_offsets(tmp_path):
+    torch = pytest.importorskip("torch")
+    base = torch.arange(48, dtype=torch.float32).reshape(6, 8)
+    view = base[1:4, 1:7].T
+    before = tmp_path / "view.pt"
+    after = tmp_path / "copy.pt"
+    torch.save({"weight": view}, before)
+    torch.save({"weight": view.contiguous()}, after)
+    assert diff(before, after)["layers"][0]["relative_l2"] == 0
+    report = _inspect(before)
+    assert report["structure"]["layers"][0]["stats"]["mean"] == float(view.mean())

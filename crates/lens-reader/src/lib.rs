@@ -1,5 +1,6 @@
 //! Bounded source identification. The host supplies exact byte ranges.
 mod archive;
+pub mod checkpoint;
 pub mod compatibility;
 pub mod dataset;
 mod gguf;
@@ -8,6 +9,7 @@ mod onnx;
 mod parquet;
 mod pickle;
 pub mod schema;
+pub mod text;
 mod torch_export;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -147,16 +149,32 @@ fn table(bytes: &[u8], ext: &str, complete: bool) -> Result<(&'static str, Value
     {
         return Err("Invalid or oversized CSV header");
     }
-    let mut count = 0;
+    let mut prefix = text::Prefix::default();
+    let split = names.iter().position(|name| dataset::role(name) == "split");
+    let plain = names.iter().position(|name| dataset::role(name) == "text");
     let mut types = vec!["unknown"; names.len()];
-    for row in csv.records() {
-        let Ok(row) = row else {
-            if !complete {
-                break;
-            } else {
-                return Err("Malformed table row");
-            }
-        };
+    let mut row = csv::StringRecord::new();
+    loop {
+        let next = csv.read_record(&mut row);
+        if !complete && csv.position().byte() >= bytes.len() as u64 && !bytes.ends_with(b"\n") {
+            break;
+        }
+        if !next.map_err(|_| "Malformed table row")? {
+            break;
+        }
+        if let Some(value) = split.and_then(|i| row.get(i)) {
+            prefix.split(value);
+        }
+        if let Some(value) = plain.and_then(|i| row.get(i)) {
+            prefix.text(
+                &if value.is_empty() {
+                    Value::Null
+                } else {
+                    json!(value)
+                },
+                false,
+            );
+        }
         for (v, t) in row.iter().zip(&mut types) {
             if v.is_empty() {
                 continue;
@@ -177,9 +195,9 @@ fn table(bytes: &[u8], ext: &str, complete: bool) -> Result<(&'static str, Value
                 _ => "string",
             };
         }
-        count += 1;
+        prefix.rows += 1;
     }
-    if count == 0 && !matches!(ext, "csv" | "tsv") {
+    if prefix.rows == 0 && !matches!(ext, "csv" | "tsv") {
         return Err("Insufficient delimited records");
     }
     let fields = names
@@ -189,7 +207,7 @@ fn table(bytes: &[u8], ext: &str, complete: bool) -> Result<(&'static str, Value
         .collect::<Vec<_>>();
     Ok((
         if tab { "tsv" } else { "csv" },
-        json!({"fields":fields,"rows":complete.then_some(count)}),
+        prefix.structure(fields, complete),
     ))
 }
 
@@ -319,8 +337,19 @@ fn detect(s: &mut Source, name: &str) -> Result<Detection> {
             return Ok(dataset(fmt, modality, json!({"extension_only":true})));
         }
     }
-    let n = s.size.min(65536);
-    let prefix = s.range(0, n)?;
+    let mut n = s.size.min(65536);
+    let mut prefix = s.range(0, n)?;
+    if matches!(ext, "jsonl" | "ndjson") && n < s.size && !prefix.contains(&b'\n') {
+        let longer = s.size.min(1 << 20);
+        prefix.extend(s.range(n, longer - n)?);
+        n = longer;
+    }
+    if matches!(ext, "jsonl" | "ndjson")
+        && prefix.iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{')
+    {
+        let data = text::json_lines(&prefix, n == s.size)?;
+        return Ok(dataset("jsonl", text::modality(&data), data));
+    }
     let text = String::from_utf8_lossy(&prefix);
     if text.starts_with("tree\nversion=") || text.starts_with("tree\r\nversion=") {
         let header = text.split("\nTree=").next().unwrap_or_default();
@@ -369,19 +398,14 @@ fn detect(s: &mut Source, name: &str) -> Result<Detection> {
                 json!({"model_type":obj["model_type"],"architectures":obj["architectures"],"remote_code":!obj["auto_map"].is_null()}),
             ));
         }
-        if matches!(ext, "jsonl" | "ndjson") || text.lines().count() > 1 {
-            let fields = obj
-                .as_object()
-                .ok_or("Expected JSON objects")?
-                .keys()
-                .map(|k| json!({"name":k,"type":"unknown"}))
-                .collect::<Vec<_>>();
-            return Ok(dataset("jsonl", "text", json!({"fields":fields})));
+        if text.lines().count() > 1 {
+            let data = text::json_lines(&prefix, n == s.size)?;
+            return Ok(dataset("jsonl", text::modality(&data), data));
         }
         return Err("Unrecognized JSON document");
     }
     let (fmt, meta) = table(&prefix, ext, s.size == n)?;
-    Ok(dataset(fmt, "tabular", meta))
+    Ok(dataset(fmt, text::modality(&meta), meta))
 }
 
 pub fn probe(name: &str, size: u64, read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>) -> Value {
@@ -426,6 +450,9 @@ pub fn probe(name: &str, size: u64, read: &mut dyn FnMut(u64, usize) -> Option<V
             }
         }
     }
+    if let Some(splits) = structure["prefix"]["splits"].as_array() {
+        inferred["splits"] = json!(splits);
+    }
     if let Some(fields) = structure["fields"].as_array() {
         let mut labels = fields
             .iter()
@@ -458,6 +485,15 @@ pub fn inspect_files(
         || files.iter().any(|(p, _)| p.len() > 4096 || !safe_path(p))
     {
         return json!({"error":"Choose 1–10,000 files with safe relative paths"});
+    }
+    if files
+        .iter()
+        .map(|(p, _)| p)
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+        != files.len()
+    {
+        return json!({"error":"Duplicate relative paths in the selected files"});
     }
     if files.len() == 1 {
         let (path, size) = &files[0];
@@ -531,7 +567,41 @@ pub fn inspect_files(
             }
         }
         if r["modalities"] == json!(["image"]) && r["structure"]["format"] != "zip" {
+            let mut splits = std::collections::BTreeSet::new();
+            for (_, name, _, _) in &ranked {
+                if is_image(&extension(name)) {
+                    if let (Some(split), _) = dataset::image_roles(name) {
+                        splits.insert(split);
+                    }
+                }
+            }
+            if !splits.is_empty() {
+                r["spec"]["inferred"]["splits"] = json!(splits);
+            }
             r["structure"]["format"] = json!("imagefolder");
+            r["candidates"] = json!([{"format":"imagefolder","confidence":"high","evidence":"image signature and relative paths"}]);
+            for (_, name, j, length) in ranked
+                .iter()
+                .filter(|(_, name, _, _)| extension(name) == "json")
+                .take(4)
+            {
+                let annotation = inspect(*j, name, *length);
+                if annotation["structure"]["format"] == "coco" {
+                    digest.update(
+                        annotation["source"]["probe_sha256"]
+                            .as_str()
+                            .unwrap_or_default(),
+                    );
+                    r["structure"]["format"] = json!("coco");
+                    r["structure"]["annotations"] = json!(name);
+                    r["candidates"] = json!([
+                        {"format":"coco","confidence":"high","evidence":"image signature and COCO annotations"},
+                        {"format":"imagefolder","confidence":"medium","evidence":"image paths"}
+                    ]);
+                    method = "annotation file and representative image";
+                    break;
+                }
+            }
         }
         let representative = r["structure"].take();
         r["structure"] =

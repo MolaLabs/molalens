@@ -23,6 +23,23 @@ pub fn role(name: &str) -> &'static str {
     }
 }
 
+/// Infer ImageFolder roles from the path inside the selected source.
+pub fn image_roles(path: &str) -> (Option<&str>, Option<&str>) {
+    let Some((parent, _)) = path.rsplit_once('/') else {
+        return (None, None);
+    };
+    let split = parent.split('/').find(|v| {
+        matches!(
+            v.to_ascii_lowercase().as_str(),
+            "train" | "test" | "val" | "valid" | "validation" | "training" | "testing"
+        )
+    });
+    let label = parent.rsplit('/').next().filter(|v| {
+        Some(*v) != split && !matches!(v.to_ascii_lowercase().as_str(), "" | "images" | "photos")
+    });
+    (split, label)
+}
+
 #[derive(Default)]
 struct Class {
     splits: Counts,

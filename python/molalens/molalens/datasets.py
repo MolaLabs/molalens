@@ -12,6 +12,10 @@ from .schema import validate_report
 _READERS = {}
 
 
+class ScanLimit(ValueError):
+    """The requested records do not fit the configured scan budget."""
+
+
 def reader(*formats, modality):
     """Register a local record producer under its Lens format names."""
 
@@ -75,6 +79,8 @@ def inspect(
     streams=None,
     column=None,
     roles=None,
+    max_rows=None,
+    transfer_only=False,
 ):
     """Inspect a bounded sample or scan all rows into a new revision."""
     if not 1 <= limit <= 1_000_000 or not 0 <= seed < 2**64 or max_characters < 1:
@@ -104,7 +110,7 @@ def inspect(
         raise ValueError(f"No dataset reader for {fmt}")
     report.update(kind="dataset", modalities=[modality])
     paths = []
-    with index.build(output, report) as db:
+    with index.build(output, report, compact=transfer_only) as db:
         for name in streams if streams else _paths(path, output):
             if len(paths) >= 100000:
                 raise ValueError(
@@ -141,6 +147,8 @@ def inspect(
         for item in producer(path, paths, report, full, seed, limit, **args):
             if cancel and cancel():
                 raise InterruptedError("Inspection cancelled")
+            if max_rows is not None and count >= max_rows:
+                raise ScanLimit("Table exceeds the scan row budget")
             db.add(item)
             count += 1
             if progress and count % 256 == 0:

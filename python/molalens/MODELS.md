@@ -22,7 +22,11 @@ print(page("weights-index", "layers", sort="params", descending=True, limit=10))
 
 The Rust probe reads metadata without loading model code. Pickle inspection records supported opcodes, class references, pipeline steps and tensor storage. A class reference alone does not establish a model's behavior. Unknown opcodes stop the reader. A partial checkpoint cannot establish whether a tensor was added or removed.
 
-The value reader accepts uncompressed little-endian Torch ZIP storage, supported legacy Torch storage, raw ONNX tensors, safetensors and supported GGUF numeric encodings. Select the folder explicitly for external ONNX data. Lens rejects absolute paths, parent traversal and symlinks. Unsupported encodings keep the tensor's name and shape when available. Strided reads require a storage span at most 16 MiB and no expansion beyond that span.
+The native extension and browser share `lens_reader::checkpoint` for tensor shapes, storage offsets, strides and lengths. Both can measure uncompressed little-endian Torch ZIP data, supported legacy Torch storage, raw ONNX tensors, safetensors and supported GGUF numeric encodings. Browser measurement and comparison are explicit operations on individual files. Each operation allows 48 MiB and 2,048 requests for values after the metadata probe.
+
+The reader checks Torch storage names against local ZIP headers, including entries beyond the initial probe. It rejects encrypted or compressed storage, mismatched sizes and unsupported byte order. Strided views use a bounded storage span of at most 16 MiB. Overlapping strides remain unavailable. Unsupported encodings keep the tensor's name and shape when available.
+
+Select the model folder in Python to inspect external ONNX weights. Lens rejects absolute paths, parent traversal and symlinks. ONNX weights stored only in typed repeated fields remain unavailable. Browser inspection never opens an external path.
 
 The native extension and browser use `lens_reader::metrics` for element decoding, seeded range selection, distribution summaries and checkpoint alignment. Each call processes at most 65,536 values. Statistics keep a reservoir of at most 16,384 finite values. Checkpoint distance retains only the running norms and pair counts. Both runtimes read blocks through their host's file or range transport.
 
@@ -37,6 +41,7 @@ In local sparse-file tests on 8 GiB inputs, the two-shard Hugging Face model use
 `lens.check` accepts paths or reports. It compares available modality, dimensions, features, class mappings and tokenizer IDs. Confirmed fields override declarations and inference. Observed class names do not establish output order. A tokenizer whose IDs fit the embedding table still needs evidence for the dataset's token IDs. Missing evidence stays unknown.
 
 ```sh
+cargo test -p lens-reader checkpoint
 cargo test -p lens-reader metrics
 PYTHONPATH=python/molalens python -m pytest -q python/molalens/tests/test_models.py
 ```

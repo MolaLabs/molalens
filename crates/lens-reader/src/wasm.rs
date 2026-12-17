@@ -66,96 +66,20 @@ fn files(n: usize) -> Result<Files> {
         .filter(|v| v.len() == n && v.iter().all(|(p, _)| p.len() <= 4096 && safe_path(p)))
         .ok_or("Invalid selection")
 }
-struct Layer {
-    offset: u64,
-    width: usize,
-    dtype: String,
-    count: u64,
-}
-
-impl Layer {
-    fn chunk(&self, index: usize, start: u64, n: usize) -> Result<Vec<f64>> {
-        let at = start
-            .checked_mul(self.width as u64)
-            .and_then(|n| self.offset.checked_add(n))
-            .ok_or("Invalid tensor offset")?;
-        let data = bytes(index, at, n * self.width).ok_or("Truncated tensor storage")?;
-        metrics::decode(&self.dtype, &data)
-    }
-}
-
-struct Checkpoint {
-    name: String,
-    layers: Vec<Value>,
-    tensors: std::collections::BTreeMap<String, Layer>,
-}
-
-impl Checkpoint {
-    fn open(index: usize, file: &(String, u64)) -> Result<Self> {
-        let name = file
-            .0
-            .rsplit('/')
-            .next()
-            .ok_or("Missing file name")?
-            .to_owned();
-        let mut report = probe(&name, file.1, &mut |offset, n| bytes(index, offset, n));
-        if report["structure"]["format"] != "safetensors" {
-            return Err("Select a safetensors checkpoint for browser value reads");
-        }
-        let mut layers = report["structure"]["layers"]
-            .take()
-            .as_array()
-            .cloned()
-            .ok_or("Missing tensors")?;
-        let mut tensors = std::collections::BTreeMap::new();
-        for row in &mut layers {
-            let key = row["name"].as_str().ok_or("No layer name")?.to_owned();
-            let dtype = row["dtype"].as_str().ok_or("Missing dtype")?.to_owned();
-            let offset = row["offset"].as_u64().ok_or("No offset")?;
-            let count = row["shape"]
-                .as_array()
-                .ok_or("No shape")?
-                .iter()
-                .try_fold(1u64, |n, v| n.checked_mul(v.as_u64()?))
-                .filter(|n| *n < (1 << 53))
-                .ok_or("Invalid tensor size")?;
-            let fields = row.as_object_mut().ok_or("Invalid layer")?;
-            fields.remove("offset");
-            fields.remove("length");
-            row["path"] = json!(name);
-            row["params"] = json!(count);
-            if let Ok(width) = metrics::width(&dtype) {
-                tensors.insert(
-                    key,
-                    Layer {
-                        offset,
-                        width,
-                        count,
-                        dtype,
-                    },
-                );
-            } else {
-                row["reason"] = json!("Unsupported numeric encoding");
-            }
-        }
-        Ok(Self {
-            name,
-            layers,
-            tensors,
-        })
-    }
+fn checkpoint(index: usize, file: &(String, u64)) -> Result<checkpoint::Checkpoint> {
+    let name = file.0.rsplit('/').next().ok_or("Missing file name")?;
+    checkpoint::open(name, file.1, &mut |offset, n| bytes(index, offset, n))
 }
 
 fn statistics(seed: u64) -> Result<Value> {
     let files = files(1)?;
-    let mut model = Checkpoint::open(0, &files[0])?;
+    let mut model = checkpoint(0, &files[0])?;
     let mut remaining = 48 * 1024 * 1024u64;
     let mut requests = 2048u64;
     for (i, row) in model.layers.iter_mut().enumerate() {
         let name = row["name"].as_str().ok_or("Missing layer name")?;
         if let Some(tensor) = model.tensors.get(name) {
-            let (count, reads) = metrics::cost(tensor.count, false);
-            let cost = count * tensor.width as u64;
+            let (cost, reads) = tensor.cost(false);
             if i >= 512 || cost > remaining || reads > requests {
                 row["reason"] = json!("Tensor sample exceeds the remaining read budget");
                 continue;
@@ -163,8 +87,11 @@ fn statistics(seed: u64) -> Result<Value> {
             requests -= reads;
             remaining -= cost;
             let mut stats = metrics::Stats::new(seed);
+            let mut cache = Vec::new();
             for (at, n) in metrics::ranges(tensor.count, false, seed) {
-                stats.ingest(&tensor.chunk(0, at, n)?)?;
+                stats.ingest(
+                    &tensor.chunk(at, n, &mut cache, &mut |offset, len| bytes(0, offset, len))?,
+                )?;
             }
             row["stats"] = stats.result(tensor.count);
         }
@@ -178,8 +105,8 @@ pub extern "C" fn measure(seed: u64) -> *const u8 {
 
 fn difference() -> Result<Value> {
     let files = files(2)?;
-    let a = Checkpoint::open(0, &files[0])?;
-    let b = Checkpoint::open(1, &files[1])?;
+    let a = checkpoint(0, &files[0])?;
+    let b = checkpoint(1, &files[1])?;
     let mut rows = metrics::align(&a.layers, &b.layers)?;
     let mut remaining = 48 * 1024 * 1024u64;
     let mut requests = 2048u64;
@@ -191,8 +118,10 @@ fn difference() -> Result<Value> {
         let (Some(x), Some(y)) = (a.tensors.get(name), b.tensors.get(name)) else {
             continue;
         };
-        let cost = x.count * (x.width + y.width) as u64;
-        let reads = metrics::cost(x.count, true).1 * 2;
+        let (left, first) = x.cost(true);
+        let (right, second) = y.cost(true);
+        let cost = left + right;
+        let reads = first + second;
         if cost > remaining || reads > requests {
             row["status"] = json!("unknown");
             row["reason"] =
@@ -202,8 +131,12 @@ fn difference() -> Result<Value> {
         remaining -= cost;
         requests -= reads;
         let mut distance = metrics::Distance::default();
+        let (mut l, mut r) = (Vec::new(), Vec::new());
         for (start, n) in metrics::ranges(x.count, true, 0) {
-            distance.pair(&x.chunk(0, start, n)?, &y.chunk(1, start, n)?)?;
+            distance.pair(
+                &x.chunk(start, n, &mut l, &mut |offset, len| bytes(0, offset, len))?,
+                &y.chunk(start, n, &mut r, &mut |offset, len| bytes(1, offset, len))?,
+            )?;
         }
         let result = distance.result(x.count);
         row.as_object_mut()

@@ -27,7 +27,7 @@ console.log(report.structure, report.coverage.identify)
 
 Vite resolves both asset URLs relative to the application base. The worker reads local file slices and terminates on completion, cancellation or error. Invoke `controller.abort()` to cancel. A host may pass `onMemory(bytes)` to measure the WebAssembly linear memory high-water mark. This excludes browser and worker JavaScript overhead. Keep provisional results local until the user confirms publication.
 
-Call `measure` or `diff` explicitly to read values from safetensors files. Identification never triggers these reads. Each operation has a 48 MiB value budget and at most 2,048 value reads. A layer too large for full comparison stays unknown. Use `lens diff` locally for larger comparisons.
+Call `measure` or `diff` explicitly to read values from safetensors, GGUF, Torch ZIP, legacy Torch and ONNX checkpoints with supported inline tensors. Identification never triggers these reads. Each operation has a 48 MiB value budget and at most 2,048 value reads. A layer too large for full comparison stays unknown. Use `lens diff` locally for larger comparisons. Select a model folder in native Lens to resolve external ONNX weights. An unsupported encoding or storage layout leaves the layer values unavailable.
 
 ```ts
 import {check, diff, measure} from '@mola/lens-wasm'
@@ -37,5 +37,7 @@ const layers = await measure(sources[0], assets, controller.signal, 42)
 const changes = await diff(sources[0], sources[1], assets, controller.signal)
 const result = await check(modelReport, datasetReport, assets, controller.signal)
 ```
+
+For CSV, TSV and JSONL, `report.structure.prefix` describes the records parsed during identification. Check `prefix.complete` before using its split list or text counts as file totals. `prefix.text.affected` counts records by issue, including empty turns. A partial trailing record is excluded. For image folders, `report.spec.inferred.splits` comes from relative directory names.
 
 Compatibility takes two saved reports. It sends only their interface evidence to Rust. Confirmed fields take precedence over declared, measured and inferred fields. A pass requires evidence for each applicable check.

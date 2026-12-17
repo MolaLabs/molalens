@@ -22,37 +22,39 @@ try {
   const traffic=[]
   page.on('request',req=>traffic.push(req.method()+' '+new URL(req.url()).pathname))
   await page.goto('http://127.0.0.1:'+server.address().port+'/lens/')
-  const run=async files=>{
+  const run=async (files,names)=>{
     await page.locator('input').setInputFiles(files)
-    return await page.evaluate(async () => {
+    return await page.evaluate(async names => {
       const {identify}=await import('./index.js')
-      const input=Array.from(document.querySelector('input').files,file=>({file,path:file.name}))
+      const input=Array.from(document.querySelector('input').files,(file,i)=>({file,path:names[i]}))
       const start=performance.now()
       let peakWasmBytes
       const report=await identify(input,{worker:'./worker.js',wasm:'./reader.wasm',onMemory:n=>peakWasmBytes=n})
       return {ms:performance.now()-start, report, peakWasmBytes}
-    })
+    },names)
   }
   console.log(JSON.stringify({cpu:cpus()[0].model,chrome:browser.version()}))
   const root=resolve('../fixtures/inputs')
-  const cases=readdirSync(root).map(f=>resolve(root,f)).filter(p=>statSync(p).isFile())
-  cases.push(resolve(root,'hf'))
+  const cases=readdirSync(root).map(f=>resolve(root,f))
   if(process.argv[2]) cases.unshift(resolve(process.argv[2]))
   for(const path of cases){
-    const files=statSync(path).isFile()?[path]:readdirSync(path).sort().map(f=>resolve(path,f))
-    const result=await run(files)
+    const single=statSync(path).isFile()
+    const names=single?[basename(path)]:readdirSync(path,{recursive:true}).sort().filter(f=>statSync(resolve(path,f)).isFile())
+    const files=single?[path]:names.map(f=>resolve(path,f))
+    const result=await run(files,names)
     const native=JSON.parse(execFileSync('python',['-c',`import json,sys
 from molalens.probe import identify
 from pathlib import Path
-paths=list(map(Path,sys.argv[1:]))
+paths=list(map(Path,sys.argv[2:]))
+base=Path(sys.argv[1])
 def read(i,start,n):
  with paths[i].open("rb") as f:
   f.seek(start)
   return f.read(n)
-print(json.dumps(identify([(p.name,p.stat().st_size) for p in paths],read)))`,...files],{env:{...process.env,PYTHONPATH:'../python/molalens'}}))
+print(json.dumps(identify([(p.relative_to(base).as_posix(),p.stat().st_size) for p in paths],read)))`,single?resolve(path,'..'):path,...files],{env:{...process.env,PYTHONPATH:'../python/molalens'}}))
     deepStrictEqual(result.report,native)
     const warm=[]
-    if(native.source.size_bytes>4e9)for(let i=0;i<5;i++)warm.push((await run(files)).ms)
+    if(native.source.size_bytes>4e9)for(let i=0;i<5;i++)warm.push((await run(files,names)).ms)
     console.log(JSON.stringify({file:basename(path),ms:result.ms,peakWasmBytes:result.peakWasmBytes,warm,bytes:native.source.size_bytes,rows:native.structure.rows,coverage:native.coverage.identify}))
   }
   const before=resolve(root,'before.safetensors'), after=resolve(root,'after.safetensors')
@@ -88,6 +90,24 @@ print(json.dumps(dict(pairs=pairs,checks=[lens.check(*pair) for pair in pairs],l
   deepStrictEqual(results.aborted,true)
   console.log(JSON.stringify({native_match:{checks:results.checks.map(r=>r.status),layers:results.stats.layers.length,diff:results.changes.stats,bytes:results.stats.value_bytes,reads:results.stats.reads,abort:results.aborted}}))
 
+  for(const name of ['tiny.onnx','torch.pt','legacy.bin','tiny.gguf']){
+    const file=resolve(root,name)
+    const expected=JSON.parse(execFileSync('python',['-c',`import json,sys,molalens
+r=molalens.inspect(sys.argv[1])
+print(json.dumps({"layers":r["structure"]["layers"], "diff":molalens.diff(sys.argv[1],sys.argv[1])}))`,file]))
+    await page.locator('input').setInputFiles(file)
+    const result=await page.evaluate(async ()=>{
+      const {measure,diff}=await import('./index.js')
+      const file=document.querySelector('input').files[0]
+      const source={file,path:file.name}
+      const assets={worker:'./worker.js',wasm:'./reader.wasm'}
+      return {metrics:await measure(source,assets),diff:await diff(source,source,assets)}
+    })
+    deepStrictEqual(result.metrics.layers.map(l=>l.stats),expected.layers.map(l=>l.stats))
+    if(!result.metrics.layers.some(l=>l.stats)) throw Error('Expected measurable tensors in '+name)
+    deepStrictEqual(result.diff,expected.diff)
+    console.log(JSON.stringify({checkpoint:name,bytes:result.metrics.value_bytes,reads:result.metrics.reads,native_stats:true,native_diff:true}))
+  }
   const folder=mkdtempSync(resolve(tmpdir(),'lens-ranges-'))
   const large=resolve(folder,'sparse.safetensors')
   try {

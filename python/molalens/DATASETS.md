@@ -30,6 +30,8 @@ Lens applies valid assignments before computing classes, split counts, duplicate
 
 Use `full=True` to scan all records. CSV, TSV and JSONL use prefixes. Parquet samples prefixes from shuffled row groups. Image folders sample paths without replacement. Missing values and nonfinite numbers have separate counts. Lengths count Unicode code points in message content, excluding role names and separators. Histograms use half-open bins except the inclusive upper bound of the last bin. Quantiles and distributions state how many values entered the Rust reservoir.
 
+The Rust reader identifies top-level Parquet fields, including nested chat lists. The bounded prefix reader checks each complete JSONL record. A malformed record fails identification. An unfinished record at a read boundary contributes no counts. The browser and native batch reader use the same Rust text checks and ImageFolder split rules.
+
 The Rust reader counts each class and issue once per record. Instance counts include repeated annotations. Split leakage requires at least two observed splits, and a passing duplicate check requires hashes for every record. A sampled check can identify a failure. Without complete evidence, the absence of a match stays unknown.
 
 The report shows the first 256 classes in name order. Query `classes` for the rest. The accumulator accepts up to 100,000 classes, 1,024 splits and one million nonempty class and split combinations. Stored class and split keys share a 32 MiB budget. When the measured values exceed the column reservoir, Lens counts the histogram bins again over the indexed rows. Percentiles remain estimates.
@@ -45,6 +47,27 @@ with open("leaks.csv", "w", newline="") as stream:
 ```
 
 COCO boxes use oriented pixel coordinates from the top left. The annotations partition preserves extra fields as JSON. PNG masks under masks/ match images by path, with a unique stem as fallback. The JPEG, PNG, GIF, TIFF, BMP and WebP decoder limits each image to 32 MiB and 20 million pixels. The image archive reader works in place on ZIP members. Folder inventory is currently bounded to 100,000 files.
+
+## Reading a large table over ranges
+
+For a single CSV, TSV, JSONL or Parquet file above 48 MiB, `inspect_ranges` streams a full scan in blocks of at most 4 MiB. The source must fit the read and request budgets. Repeated reads count toward both. Use normal output for local searches. The profiler uses `transfer_only=True` to skip duplicate search text in its temporary index and rebuild it on the server.
+
+```python
+from pathlib import Path
+from types import SimpleNamespace
+from molalens.ranges import inspect_ranges
+
+file = Path("rows.csv")
+with file.open("rb") as stream:
+    def read(index, start, length):
+        stream.seek(start)
+        return stream.read(length)
+
+    report = inspect_ranges(
+        [file.name], [SimpleNamespace(size=file.stat().st_size)], read,
+        budget=64 * 1024**2, requests=128, full=True, output="rows-index",
+    )
+```
 
 ## Trusted adapters
 

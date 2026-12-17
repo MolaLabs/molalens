@@ -1,7 +1,9 @@
 """Inspect a bounded inventory over a caller-provided byte transport."""
 
+import io
 import tempfile
 from copy import deepcopy
+from functools import lru_cache
 from functools import partial as bind
 from pathlib import Path, PurePosixPath
 
@@ -12,8 +14,38 @@ from .privacy import portable
 from .probe import identify
 
 
-class _RangeLimit(ValueError):
+class _RangeLimit(datasets.ScanLimit):
     pass
+
+
+class _Stream(io.RawIOBase):
+    def __init__(self, size, read):
+        self.size = size
+        self.position = 0
+        self._read = read
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.position
+
+    def seek(self, offset, whence=0):
+        at = (0, self.position, self.size)[whence] + offset
+        if not 0 <= at <= self.size:
+            raise ValueError("Invalid source position")
+        self.position = at
+        return at
+
+    def readinto(self, buffer):
+        length = min(len(buffer), self.size - self.position)
+        if length:
+            buffer[:length] = self._read(self.position, length)
+            self.position += length
+        return length
 
 
 def inspect_ranges(
@@ -28,6 +60,8 @@ def inspect_ranges(
     partial=False,
     output=None,
     roles=None,
+    max_rows=None,
+    transfer_only=False,
 ):
     """Use read(index, start, length) for metadata and selected original bytes."""
     if len(set(names)) != len(files) or len(names) != len(files):
@@ -97,7 +131,40 @@ def inspect_ranges(
                 headers[index, start, length] = data
                 return data
 
-            report = identify(manifest, probe_read)
+            # Reuse the probe and Parquet footer while reading the body in bounded blocks.
+            stream_full = (
+                full
+                and len(files) == 1
+                and Path(names[0]).suffix.lower()
+                in {".csv", ".tsv", ".jsonl", ".ndjson", ".parquet", ".pq"}
+            )
+            if stream_full:
+                size = files[0].size
+                if size > budget or chunks > requests:
+                    raise _RangeLimit("Table exceeds the full scan read budget")
+
+                def fetch(start):
+                    return bounded_read(0, start, min(chunk_size, size - start))
+
+                # PyArrow reopens the footer for each row group.
+                body = lru_cache(maxsize=2)(fetch)
+                tail = lru_cache(maxsize=2)(fetch)
+
+                def window(start, length):
+                    if start < 0 or length < 0 or start + length > size:
+                        raise ValueError("Invalid table range")
+                    end = start + length
+                    pieces = []
+                    while start < end:
+                        base = start // chunk_size * chunk_size
+                        block = tail if base + chunk_size > size - 65536 else body
+                        pieces.append(block(base)[start - base : end - base])
+                        start = base + chunk_size
+                    return b"".join(pieces)
+
+                report = identify(manifest, lambda _, at, n: window(at, n))
+            else:
+                report = identify(manifest, probe_read)
             fmt = report["structure"]["format"]
             if not partial and (
                 fmt in ("safetensors", "gguf")
@@ -121,13 +188,27 @@ def inspect_ranges(
                     report["warnings"].append(
                         "Metadata only. Model headers exceed the read budget."
                     )
-            elif fmt in ("csv", "tsv", "parquet") and all(
+            elif fmt in ("csv", "tsv", "parquet", "jsonl") and all(
                 Path(n).suffix.lower()
-                in {"." + fmt, ".pq" if fmt == "parquet" else "." + fmt}
+                in {"." + fmt, {"parquet": ".pq", "jsonl": ".ndjson"}.get(fmt)}
                 for n in names
             ):
-                for stream in files:
-                    stream.seek(0)
+                if stream_full:
+                    stream = io.BufferedReader(_Stream(size, window), 256 * 1024)
+                    stream.size = size
+                    files = [stream]
+                elif fmt == "jsonl":
+                    streams = []
+                    for i, file in enumerate(files):
+                        stream = io.BufferedReader(
+                            _Stream(file.size, bind(bounded_read, i)), 256 * 1024
+                        )
+                        stream.size = file.size
+                        streams.append(stream)
+                    files = streams
+                else:
+                    for stream in files:
+                        stream.seek(0)
                 report = datasets.inspect(
                     root,
                     report,
@@ -135,6 +216,8 @@ def inspect_ranges(
                     full=full,
                     limit=limit,
                     streams=dict(zip(names, files)),
+                    max_rows=max_rows,
+                    transfer_only=transfer_only,
                     roles=roles,
                 )
             else:

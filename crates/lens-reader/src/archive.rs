@@ -112,6 +112,9 @@ pub fn inspect(source: &mut Source) -> Result<Value> {
     if let Some(graph) = program {
         torch = Some(torch_export::inspect(&graph, &weights)?);
     }
+    if let Some(info) = &mut torch {
+        info["directory_offset"] = json!(offset);
+    }
     let mut info = torch.unwrap_or_else(|| json!({"images":images}));
     info["members"] = json!(entries);
     Ok(info)
