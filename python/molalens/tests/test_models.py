@@ -324,3 +324,157 @@ def test_safetensors_ranges_above_four_gib(tmp_path):
         assert len(calls) == 3 and sum(length for _, length in calls) <= budget
         assert "budget" in report["structure"]["layers"][0]["reason"]
         assert report["coverage"]["values"]["processed"] == 2
+
+
+def test_native_diff_across_chunk_boundary_and_strided_torch(tmp_path):
+    from molalens._tensors import measure, tensor
+
+    x = np.zeros(65539, dtype="f4")
+    x[0] = 3
+    x[-1] = 4
+    y = x.astype("f8")
+    y[-1] = 0
+    before = _save(tmp_path / "before.safetensors", x=x)
+    after = _save(tmp_path / "after.safetensors", x=y)
+    row = diff(before, after)["layers"][0]
+    assert row["relative_l2"] == pytest.approx(0.8)
+    assert row["coverage"]["processed"] == x.size
+    assert row["dtype_changed"]
+    assert row["status"] == "changed"
+
+    data = tmp_path / "data.bin"
+    data.write_bytes(np.arange(12, dtype="<f4").tobytes())
+    layer = {
+        "shape": [4, 3],
+        "stride": [1, 4],
+        "dtype": "float32",
+        "storage": "x",
+        "storage_offset": 0,
+        "storage_elements": 12,
+    }
+    ref = tensor(data, layer, {"x": {"offset": 0, "length": 48}}, allow_external=False)
+    assert measure(ref, True, 42)["mean"] == 5.5
+    [chunk] = ref.chunks(False, 42)
+    assert np.frombuffer(chunk, dtype="<f4").tolist() == [
+        0,
+        4,
+        8,
+        1,
+        5,
+        9,
+        2,
+        6,
+        10,
+        3,
+        7,
+        11,
+    ]
+
+
+def test_half_precision_and_chunk_limits():
+    from moladata._data import TensorDistance, TensorStats
+
+    values = np.arange(65536, dtype="<u2").view("<f2")
+    stats = TensorStats(42)
+    stats.add("F16", values.tobytes())
+    result = json.loads(stats.result(len(values)))
+    assert result["finite"] == int(np.isfinite(values).sum())
+    assert result["nan"] == int(np.isnan(values).sum())
+    assert result["inf"] == 2 and result["zeros"] == 2
+    assert result["min"] == -65504 and result["max"] == 65504
+    assert sum(result["histogram"]["counts"]) == 16384
+    with pytest.raises(ValueError):
+        stats.add("F16", values.tobytes() + b"\0\0")
+    with pytest.raises(ValueError):
+        TensorDistance().pair("F32", b"\0" * 4, "F64", b"\0" * 16)
+
+
+def _remote(files, budget, requests, output=None):
+    from types import SimpleNamespace
+
+    from molalens.ranges import inspect_ranges
+
+    calls = []
+
+    def read(index, start, length):
+        file = files[index]
+        assert len(calls) < requests
+        assert 0 < length <= 2 * 1024**2
+        assert start + length <= file.stat().st_size
+        assert sum(size for _, _, size in calls) + length <= budget
+        calls.append((file.name, start, length))
+        with file.open("rb") as stream:
+            stream.seek(start)
+            return stream.read(length)
+
+    report = inspect_ranges(
+        [file.name for file in files],
+        [SimpleNamespace(size=file.stat().st_size) for file in files],
+        read,
+        budget=budget,
+        requests=requests,
+        output=output,
+    )
+    return validate_report(report), calls
+
+
+def test_large_hf_shards_share_one_budget_and_inventory(tmp_path):
+    import molalens
+
+    folder = tmp_path / "hf"
+    shutil.copytree(_file("hf"), folder)
+    first = folder / "part1.safetensors"
+    span = 2**33
+    header = json.dumps(
+        {"a": {"dtype": "F32", "shape": [span // 4], "data_offsets": [0, span]}}
+    ).encode()
+    with first.open("wb") as stream:
+        stream.write(len(header).to_bytes(8, "little"))
+        stream.write(header)
+        stream.truncate(stream.tell() + span)
+    files = sorted(folder.iterdir())
+    output = tmp_path / "index"
+    report, calls = _remote(files, 70_000, 32, output)
+    local = molalens.inspect(folder)
+    for field in ("structure", "coverage", "spec", "stats", "checks", "warnings"):
+        assert report[field] == local[field], field
+    assert report["source"]["probe_sha256"] == local["source"]["probe_sha256"]
+    assert report["stats"]["tensors"] == 2
+    assert report["structure"]["layers"][1]["stats"]["mean"] == 5.5
+    assert report["spec"]["measured"]["max_token_id"] == 1
+    assert len(calls) == len(set(calls))
+    assert page(output, "files")["count"] == len(files)
+    assert page(output, "layers")["count"] == 2
+    limited, calls = _remote(files, 2048, 24)
+    assert "budget" in limited["structure"]["layers"][0]["reason"]
+    assert limited["coverage"]["values"]["processed"] == 12
+    assert not limited["coverage"]["values"]["complete"]
+    assert all(offset < 2048 for _, offset, _ in calls)
+    index = folder / "model.safetensors.index.json"
+    index.write_text(json.dumps({"weight_map": {"a": "../part1.safetensors"}}))
+    with pytest.raises(ValueError, match="selected inventory"):
+        _remote(files, 4096, 32)
+
+
+def test_large_gguf_ieee_and_quantized_weight_ranges(tmp_path):
+    import struct
+
+    file = tmp_path / "stats.gguf"
+    span = 2**33
+    for encoding in (0, 1, 30, 2):
+        header = b"GGUF" + struct.pack("<IQQQ", 3, 1, 0, 1) + b"x"
+        header += struct.pack("<IQIQ", 1, span // 4, encoding, 0)
+        with file.open("wb") as stream:
+            stream.write(header)
+            stream.truncate(64 + span)
+        report, calls = _remote([file], 3 * 1024**2, 18)
+        local = _inspect(file)
+        for field in ("structure", "coverage", "checks", "stats"):
+            assert report[field] == local[field], field
+        [layer] = report["structure"]["layers"]
+        if encoding == 2:
+            assert len(calls) == 2 and "Unsupported" in layer["reason"]
+        else:
+            assert layer["stats"]["zeros"] == 16384
+            assert len(calls) == 18
+            assert max(offset for _, offset, _ in calls) > 2**31

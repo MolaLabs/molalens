@@ -1,3 +1,5 @@
+mod dataset;
+mod metrics;
 use numpy::{PyArray1, PyReadonlyArrayDyn};
 use pyo3::prelude::*;
 
@@ -44,6 +46,9 @@ fn labels16(ids: PyReadonlyArrayDyn<'_, u16>) -> PyResult<Vec<(usize, u64)>> {
 
 #[pymodule]
 fn _data(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    dataset::register(m)?;
+    metrics::register(m)?;
+    m.add_function(wrap_pyfunction!(compatibility, m)?)?;
     m.add_function(wrap_pyfunction!(probe_files, m)?)?;
     m.add_function(wrap_pyfunction!(probe, m)?)?;
     m.add_function(wrap_pyfunction!(rgb, m)?)?;
@@ -88,4 +93,11 @@ fn probe_files(py: Python<'_>, files: Vec<(String, u64)>, read: Py<PyAny>) -> Py
         return Err(e);
     }
     Ok(report.to_string())
+}
+
+#[pyfunction]
+fn compatibility(data: &[u8]) -> PyResult<String> {
+    lens_reader::compatibility::compare(data)
+        .map(|report| report.to_string())
+        .map_err(pyo3::exceptions::PyValueError::new_err)
 }

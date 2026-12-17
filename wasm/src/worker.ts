@@ -1,13 +1,16 @@
-import type {Source} from './index.js'
+import type {Job} from './index.js'
 
 interface Reader extends WebAssembly.Exports {
   memory: WebAssembly.Memory
   prepare(size: number): number
   inspect(): number
+  measure(seed: bigint):number
+  diff():number
+  compatibility():number
   result_size(): number
 }
 
-self.onmessage = async ({data}: MessageEvent<{files:Source[], wasm:string}>) => {
+self.onmessage = async ({data}: MessageEvent<Job & {wasm:string}>) => {
   try {
     const {files, wasm} = data
     const response = await fetch(wasm, {credentials: 'same-origin'})
@@ -27,11 +30,13 @@ self.onmessage = async ({data}: MessageEvent<{files:Source[], wasm:string}>) => 
       },
     })
     const api = instance.exports as Reader
-    const input = new TextEncoder().encode(JSON.stringify(files.map(({file,path}) => [path,file.size])))
+    const input = new TextEncoder().encode(JSON.stringify(data.operation === "compatibility" ? data.reports : files.map(({file,path}) => [path,file.size])))
     const address = api.prepare(input.length)
-    if (!address) throw Error('File inventory exceeds 4 MiB.')
+    if (!address) throw Error('Lens input metadata exceeds 4 MiB.')
     new Uint8Array(api.memory.buffer, address, input.length).set(input)
-    const result = api.inspect()
+    const result = data.operation === 'compatibility' ? api.compatibility() :
+      data.operation === 'measure' ? api.measure(BigInt(data.seed)) :
+      data.operation === 'diff' ? api.diff() : api.inspect()
     const output = new Uint8Array(api.memory.buffer, result, api.result_size())
     self.postMessage({report:JSON.parse(new TextDecoder().decode(output)), linearBytes:api.memory.buffer.byteLength})
   } catch (e) {

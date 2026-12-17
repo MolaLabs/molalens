@@ -85,27 +85,6 @@ class Index(Records):
             validate_sample(item)
         super().add(item, collection)
 
-    def duplicates(self):
-        result = {}
-        for name, condition in (
-            ("duplicate", "COUNT(*)>1"),
-            ("split leakage", "COUNT(DISTINCT NULLIF(split,''))>1"),
-        ):
-            self.db.execute(
-                f"""INSERT INTO tags
-                SELECT 'issue',?,id FROM records WHERE collection='examples' AND hash IN
-                  (SELECT hash FROM records WHERE collection='examples' AND hash IS NOT NULL
-                   GROUP BY hash HAVING {condition})""",
-                (name,),
-            )
-            count, groups = self.db.execute(
-                """SELECT count(*),count(DISTINCT hash) FROM tags JOIN records USING(id)
-                WHERE category='issue' AND tags.name=? AND collection='examples'""",
-                (name,),
-            ).fetchone()
-            result[name] = (count, groups)
-        return result
-
     def previews(self):
         remaining = 1024 * 1024
         for (body,) in self.db.execute(
@@ -236,14 +215,27 @@ def transfer(output):
     dest = folder / "records"
     dest.mkdir()
     parts = total = 0
-    data = bytearray()
-
-    def flush():
-        nonlocal parts
+    for data in record_batches(root):
         (dest / f"part-{parts:06}.jsonl").write_bytes(data)
         parts += 1
-        data.clear()
+        total += data.count(b"\n")
+    return {
+        "schema_version": 1,
+        "kind": "records",
+        "path": f"{revision}/records",
+        "parts": parts,
+        "rows": total,
+    }
 
+
+def record_batches(output):
+    """Stream portable records without copying the complete index into memory."""
+    root = Path(output)
+    revision = (root / "current").read_text()
+    if not re.fullmatch("[a-f0-9]{32}", revision):
+        raise ValueError("Invalid revision")
+    folder = root / revision
+    data = bytearray()
     uri = (folder / "index.sqlite").absolute().as_uri() + "?mode=ro&immutable=1"
     with closing(sqlite3.connect(uri, uri=True)) as db:
         records = Records(db)
@@ -257,15 +249,8 @@ def transfer(output):
             if len(line) > 1024**2 + 1024:
                 raise ValueError("Indexed row exceeds transfer limit")
             if len(data) + len(line) > 2 * 1024**2:
-                flush()
+                yield bytes(data)
+                data.clear()
             data.extend(line)
-            total += 1
-    if data or not parts:
-        flush()
-    return {
-        "schema_version": 1,
-        "kind": "records",
-        "path": f"{revision}/records",
-        "parts": parts,
-        "rows": total,
-    }
+    if data:
+        yield bytes(data)

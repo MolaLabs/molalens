@@ -164,6 +164,7 @@ dependencies = [
  "csv",
  "flate2",
  "mola-core",
+ "mola-data",
  "prost",
  "serde",
  "serde_json",

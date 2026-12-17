@@ -2,38 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import math
-import random
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from moladata._data import Column
-from molamodel._core import Scan
-
-_CHUNK = 65536
-_SAMPLE = 16384
-_BLOCKS = 16
-_DTYPES = {
-    "F64": "<f8",
-    "F32": "<f4",
-    "F16": "<f2",
-    "BF16": "<u2",
-    "I64": "<i8",
-    "I32": "<i4",
-    "I16": "<i2",
-    "I8": "i1",
-    "U64": "<u8",
-    "U32": "<u4",
-    "U16": "<u2",
-    "U8": "u1",
-    "BOOL": "?",
-}
-_ALIASES = {np.dtype(v).name: k for k, v in _DTYPES.items() if k != "BF16"} | {
-    "bfloat16": "BF16"
-}
+from moladata._data import (
+    TensorDistance,
+    TensorRanges,
+    TensorStats,
+    tensor_cost,
+    tensor_width,
+)
 
 
 def selected_file(root: Path, name: str) -> Path:
@@ -49,13 +32,6 @@ def selected_file(root: Path, name: str) -> Path:
     if not path.is_file():
         raise ValueError("Referenced model file is missing")
     return path
-
-
-def _dtype(name: str) -> np.dtype:
-    code = _DTYPES.get(_ALIASES.get(name, name))
-    if not code:
-        raise ValueError("Unsupported numeric encoding")
-    return np.dtype(code)
 
 
 def _read(file, offset: int, length: int) -> bytes:
@@ -81,7 +57,7 @@ def _legacy(path: Path, info: dict) -> dict:
                 count = int.from_bytes(_read(file, offset, 8), "little")
                 if count != layer["storage_elements"]:
                     break
-                size = count * _dtype(layer["dtype"]).itemsize
+                size = count * tensor_width(layer["dtype"])
                 result[key] = {"offset": offset + 8, "length": size}
                 offset += 8 + size
                 if offset > path.stat().st_size:
@@ -134,18 +110,11 @@ def storages(path: Path, info: dict) -> dict:
 class RangeSource:
     size: int
     read: Callable[[int, int], bytes]
-    budget: int
-    requests: int
+    available: Callable[[int, int], bool]
 
-    def reserve(self, count: int, width: int, full: bool) -> bool:
-        # Never charge reads for a partial layer that cannot yield statistics.
-        steps = (count + _CHUNK - 1) // _CHUNK if full or count <= _SAMPLE else _BLOCKS
-        length = width * (count if full else min(count, _SAMPLE))
-        if length > self.budget or steps > self.requests:
-            return False
-        self.budget -= length
-        self.requests -= steps
-        return True
+    def fits(self, count: int, width: int, full: bool) -> bool:
+        values, steps = tensor_cost(count, full)
+        return self.available(width * values, steps)
 
 
 @dataclass(frozen=True)
@@ -153,26 +122,29 @@ class Tensor:
     path: Path
     offset: int
     count: int
-    dtype: np.dtype
-    bfloat: bool
+    dtype: str
+    width: int
     shape: tuple[int, ...]
     strides: tuple[int, ...]
     span: int
     remote: RangeSource | None = None
 
-    def chunks(self, ranges: Iterator[tuple[int, int]]) -> Iterator[np.ndarray]:
+    def chunks(self, full: bool, seed: int) -> Iterator[bytes]:
         with nullcontext(None) if self.remote else self.path.open("rb") as file:
             array = None
             if self.strides and self.count:
                 data = _read(file, self.offset, self.span)
                 array = np.ndarray(
-                    self.shape, dtype=self.dtype, buffer=data, strides=self.strides
+                    self.shape,
+                    dtype=f"V{self.width}",
+                    buffer=data,
+                    strides=self.strides,
                 )
-            for start, count in ranges:
+            for start, count in TensorRanges(self.count, full, seed):
                 if array is not None:
-                    values = array.flat[start : start + count]
+                    data = array.flat[start : start + count].tobytes()
                 else:
-                    width = self.dtype.itemsize
+                    width = self.width
                     offset, length = self.offset + width * start, width * count
                     if self.remote is not None:
                         data = self.remote.read(offset, length)
@@ -180,10 +152,7 @@ class Tensor:
                             raise ValueError("Truncated tensor storage")
                     else:
                         data = _read(file, offset, length)
-                    values = np.frombuffer(data, dtype=self.dtype)
-                if self.bfloat:
-                    values = (values.astype("<u4") << 16).view("<f4")
-                yield np.ascontiguousarray(values, dtype=np.float64)
+                yield data
 
 
 def tensor(
@@ -200,8 +169,7 @@ def tensor(
     ):
         raise ValueError("Invalid tensor shape")
     count = math.prod(shape)
-    dtype = _dtype(layer["dtype"])
-    width = dtype.itemsize
+    width = tensor_width(layer["dtype"])
     size = count * width
     offset, length = layer.get("offset"), layer.get("length")
     external = layer.get("external")
@@ -248,24 +216,13 @@ def tensor(
         path,
         offset,
         count,
-        dtype,
-        layer["dtype"] in ("BF16", "bfloat16"),
+        layer["dtype"],
+        width,
         shape,
         strides,
         span,
         remote,
     )
-
-
-def _ranges(n: int, full: bool, seed: int) -> Iterator[tuple[int, int]]:
-    if full or n <= _SAMPLE:
-        for i in range(0, n, _CHUNK):
-            yield i, min(_CHUNK, n - i)
-    else:
-        rng = random.Random(seed)
-        size = _SAMPLE // _BLOCKS
-        for i in range(_BLOCKS):
-            yield rng.randint(n * i // _BLOCKS, n * (i + 1) // _BLOCKS - size), size
 
 
 def coverage(method, processed, total):
@@ -277,67 +234,15 @@ def coverage(method, processed, total):
     }
 
 
-def _finite(value):
-    return value if math.isfinite(value) else None
-
-
 def measure(t: Tensor, full: bool, seed: int) -> dict:
-    scan = Column(_SAMPLE, seed)
-    for values in t.chunks(_ranges(t.count, full, seed)):
-        scan.add64(values)
-    finite, zeros, nan, inf, moments = scan.result()
-    processed = finite + nan + inf
-    method = "all values" if processed == t.count else "seeded blocks across tensor"
-    stats = {
-        "finite": finite,
-        "zeros": zeros,
-        "nan": nan,
-        "inf": inf,
-        "coverage": coverage(method, processed, t.count),
-    }
-    if moments:
-        stats.update(zip(("mean", "std", "min", "max", "l2"), map(_finite, moments)))
-        sample = scan.sample()
-        with np.errstate(over="ignore", invalid="ignore"):
-            quantiles = np.quantile(sample, [0.01, 0.5, 0.99])
-        stats.update(zip(("p1", "p50", "p99"), map(_finite, quantiles.tolist())))
-        stats["distribution"] = coverage(
-            "finite reservoir" if len(sample) < finite else "finite values",
-            len(sample),
-            finite,
-        )
-        if sample.min() == sample.max():
-            counts, edges = [len(sample)], [float(sample[0])] * 2
-        else:
-            edges = [float(sample.min()), float(sample.max())]
-            edges = [edges[0] * (1 - i / 32) + edges[1] * (i / 32) for i in range(33)]
-            counts = np.histogram(sample, bins=edges)[0].tolist()
-        stats["histogram"] = {"counts": counts, "edges": edges}
-    return stats
+    scan = TensorStats(seed)
+    for data in t.chunks(full, seed):
+        scan.add(t.dtype, data)
+    return json.loads(scan.result(t.count))
 
 
 def distance(left: Tensor, right: Tensor) -> dict:
-    scan = Scan()
-    a = left.chunks(_ranges(left.count, True, 0))
-    b = right.chunks(_ranges(right.count, True, 0))
-    for x, y in zip(a, b, strict=True):
-        scan.add64(x)
-        scan.pair(x, y)
-    pairs, _, delta, _ = scan.difference()
-    result = {
-        "coverage": coverage("aligned finite pairs", pairs, left.count),
-        "relative_l2": None,
-    }
-    if pairs != left.count:
-        return result | {"status": "partial", "reason": "Nonfinite pairs"}
-    if not pairs:
-        return result | {"status": "same", "relative_l2": 0.0}
-    norm = scan.result()[-1][-1]
-    if not math.isfinite(norm) or not math.isfinite(delta):
-        return result | {"status": "unknown", "reason": "Norm overflow"}
-    if not norm and delta:
-        return result | {"status": "changed", "reason": "Zero reference norm"}
-    return result | {
-        "status": "changed" if delta else "same",
-        "relative_l2": _finite(delta / norm) if norm else 0.0,
-    }
+    scan = TensorDistance()
+    for a, b in zip(left.chunks(True, 0), right.chunks(True, 0), strict=True):
+        scan.pair(left.dtype, a, right.dtype, b)
+    return json.loads(scan.result(left.count))

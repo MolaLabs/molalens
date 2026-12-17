@@ -15,3 +15,4 @@ csv = "1"
 flate2 = "1"
 prost = { version = "0.14", default-features = false, features = ["derive"] }
 mola-core.workspace = true
+mola-data.workspace = true

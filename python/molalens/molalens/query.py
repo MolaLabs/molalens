@@ -3,9 +3,11 @@
 import base64
 import csv
 import hashlib
+import io
 import json
 import re
 import sqlite3
+from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -82,6 +84,28 @@ class Records:
                 body,
             ),
         )
+
+    def duplicates(self) -> dict[str, tuple[int, int]]:
+        """Compute global equality tags over all loaded source partitions."""
+        result: dict[str, tuple[int, int]] = {}
+        for name, condition in (
+            ("duplicate", "COUNT(*)>1"),
+            ("split leakage", "COUNT(DISTINCT NULLIF(split,''))>1"),
+        ):
+            self.db.execute(
+                f"""INSERT OR IGNORE INTO tags
+                SELECT 'issue',?,id FROM records WHERE collection='examples' AND hash IN
+                  (SELECT hash FROM records WHERE collection='examples' AND hash IS NOT NULL
+                   GROUP BY hash HAVING {condition})""",
+                (name,),
+            )
+            count, groups = self.db.execute(
+                """SELECT count(*),count(DISTINCT hash) FROM tags JOIN records USING(id)
+                WHERE category='issue' AND tags.name=? AND collection='examples'""",
+                (name,),
+            ).fetchone()
+            result[name] = (count, groups)
+        return result
 
     def record(self, body: str) -> dict[str, Any]:
         record = json.loads(body)
@@ -197,6 +221,8 @@ def page(
     ) as db:
         db.create_function("numeric_value", 2, _number, deterministic=True)
         meta = json.loads(db.execute("SELECT body FROM metadata").fetchone()[0])
+        if column and (low is not None or high is not None) and meta.get("sample_only"):
+            base += " AND id IN (SELECT id FROM tags WHERE category='scope' AND name='sample')"
         if by_tag:
             count = db.execute(
                 "SELECT count(*) FROM tags WHERE category=? AND name=?", args[1:]
@@ -259,30 +285,43 @@ def page(
 
 def export_paths(output: Path | str, stream: Any, issue: str = "split leakage") -> None:
     """Write all affected paths in one index revision to a CSV stream."""
+    for chunk in path_batches(output, issue):
+        stream.write(chunk)
+
+
+def path_batches(output: Path | str, issue: str) -> Iterator[str]:
+    """Visit an immutable index once, keeping only the next CSV chunk in memory."""
+    root = Path(output)
+    revision = (root / "current").read_text()
+    if not re.fullmatch("[a-f0-9]{32}", revision):
+        raise ValueError("Invalid revision")
+    source = (
+        root / revision / "index.sqlite"
+    ).absolute().as_uri() + "?mode=ro&immutable=1"
+    stream = io.StringIO()
     writer = csv.writer(stream)
     writer.writerow(["path", "locator", "split", "sha256"])
-    revision = cursor = None
-    while True:
-        result = page(
-            output,
-            issue=issue,
-            revision=revision,
-            cursor=cursor,
-            sort="path",
-            limit=200,
+    with closing(sqlite3.connect(source, uri=True, check_same_thread=False)) as db:
+        rows = db.execute(
+            """SELECT path,body,split,hash FROM records
+               WHERE collection='examples' AND id IN (
+                 SELECT id FROM tags WHERE category='issue' AND name=?
+               ) ORDER BY path,id""",
+            (issue,),
         )
-        for item in result["items"]:
+        for path, body, split, checksum in rows:
+            values = (path, encode(json.loads(body)["locator"]), split, checksum or "")
             writer.writerow(
                 [
-                    ("'" + v if v.startswith(("=", "+", "-", "@", "\t", "\r")) else v)
-                    for v in (
-                        item["path"],
-                        encode(item["locator"]),
-                        item.get("split") or "",
-                        item.get("hash") or "",
-                    )
+                    "'" + v
+                    if v.startswith(("=", "+", "-", "@", "\t", "\r", "\n"))
+                    else v
+                    for v in values
                 ]
             )
-        cursor, revision = result["next"], result["revision"]
-        if not cursor:
-            return
+            if stream.tell() >= 65536:
+                yield stream.getvalue()
+                stream.seek(0)
+                stream.truncate()
+        if stream.tell():
+            yield stream.getvalue()

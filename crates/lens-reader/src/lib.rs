@@ -1,6 +1,9 @@
 //! Bounded source identification. The host supplies exact byte ranges.
 mod archive;
+pub mod compatibility;
+pub mod dataset;
 mod gguf;
+pub mod metrics;
 mod onnx;
 mod parquet;
 mod pickle;
@@ -73,11 +76,12 @@ fn tensor_size(layer: &Value) -> Result<Option<u64>> {
             .ok_or("Tensor too large")?;
     }
     let width = match layer["dtype"].as_str() {
-        Some("F64" | "I64" | "U64") => 8,
-        Some("F32" | "I32" | "U32") => 4,
-        Some("F16" | "BF16" | "I16" | "U16") => 2,
-        Some("BOOL" | "I8" | "U8" | "F8_E4M3" | "F8_E5M2") => 1,
-        _ => return Ok(None),
+        Some("F8_E4M3" | "F8_E5M2") => 1,
+        Some(dtype) => match metrics::width(dtype) {
+            Ok(bytes) => bytes as u64,
+            Err(_) => return Ok(None),
+        },
+        None => return Err("Missing tensor dtype"),
     };
     Ok(Some(n.checked_mul(width).ok_or("Tensor too large")?))
 }
@@ -426,12 +430,7 @@ pub fn probe(name: &str, size: u64, read: &mut dyn FnMut(u64, usize) -> Option<V
         let mut labels = fields
             .iter()
             .filter_map(|f| f["name"].as_str())
-            .filter(|n| {
-                matches!(
-                    n.to_ascii_lowercase().as_str(),
-                    "label" | "target" | "class" | "fraud" | "is_fraud" | "isfraud"
-                )
-            });
+            .filter(|n| dataset::role(n) == "label");
         if let (Some(label), None) = (labels.next(), labels.next()) {
             inferred["label"] = json!(label);
         }

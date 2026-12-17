@@ -1,7 +1,14 @@
 """Combine independently checked shards without promoting local distributions to global ones."""
 
+import hashlib
 import re
+import sqlite3
+import struct
+from collections.abc import Iterator
+from contextlib import closing
 from copy import deepcopy
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 
@@ -87,91 +94,112 @@ def combine(
     return result
 
 
-def merge_hashes(
-    previous: dict[str, list[Any]] | None,
-    examples: list[dict[str, Any]],
-    count: int,
-) -> dict[str, list[Any]] | None:
-    """Checkpoint counts and split membership without retaining raw rows."""
-    if previous is None or count != len(examples):
-        return None
-    groups = deepcopy(previous)
-    for row in examples:
-        key = row.get("hash")
-        split = row.get("split") or ""
+# One SHA-256, multiplicity, split presence and two non-empty split fingerprints.
+_GROUP = struct.Struct(">32sQB32s32s")
+BATCH_GROUPS = 512
+BATCH_BYTES = BATCH_GROUPS * _GROUP.size
+
+
+def _fingerprint(value: str | None) -> bytes:
+    return hashlib.sha256(value.encode("utf-8")).digest() if value else bytes(32)
+
+
+def hash_batches(root: Path) -> Iterator[bytes]:
+    """Stream ordered groups from a fresh Lens index. Raw fields stay in the parser."""
+    revision = (root / "current").read_text()
+    if not re.fullmatch("[a-f0-9]{32}", revision):
+        raise ValueError("Invalid index revision")
+    source = (root / revision / "index.sqlite").absolute().as_uri()
+    with closing(sqlite3.connect(source + "?mode=ro&immutable=1", uri=True)) as db:
+        groups = db.execute(
+            """SELECT hash, count(*), min(nullif(split,'')), max(nullif(split,''))
+               FROM records WHERE collection='examples' AND hash IS NOT NULL
+               GROUP BY hash ORDER BY hash"""
+        )
+        batch = bytearray()
+        for key, count, first, last in groups:
+            if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{64}", key):
+                raise ValueError("Invalid sample hash")
+            batch.extend(
+                _GROUP.pack(
+                    bytes.fromhex(key),
+                    count,
+                    int(first is not None),
+                    _fingerprint(first),
+                    _fingerprint(last),
+                )
+            )
+            if len(batch) == BATCH_BYTES:
+                yield bytes(batch)
+                batch.clear()
+        if batch:
+            yield bytes(batch)
+
+
+def unpack_hashes(batch: bytes) -> Iterator[tuple[bytes, int, str | None, str | None]]:
+    """Validate one frame without accepting variable-length input from the parser."""
+    if not 0 < len(batch) <= BATCH_BYTES or len(batch) % _GROUP.size:
+        raise ValueError("Invalid hash batch length")
+    for key, count, known, first, last in _GROUP.iter_unpack(batch):
         if (
-            not isinstance(key, str)
-            or not re.fullmatch("[a-f0-9]{64}", key)
-            or not isinstance(split, str)
-            or len(split) > 128
+            not 0 < count <= 2**53 - 1
+            or known not in (0, 1)
+            or not known
+            and (first != bytes(32) or last != bytes(32))
+            or count == 1
+            and first != last
         ):
-            return None
-        group = groups.setdefault(key, [0, split, False])
-        group[0] += 1
-        if split:
-            group[1] = group[1] or split
-            group[2] = group[2] or group[1] != split
-        if len(groups) > 8192:
-            return None
-    return groups
+            raise ValueError("Invalid hash group")
+        yield key, count, first.hex() if known else None, last.hex() if known else None
+
+
+@dataclass(frozen=True)
+class Equality:
+    processed: int
+    duplicate_count: int
+    duplicate_groups: int
+    leakage_count: int
+    leakage_groups: int
+    multiple_splits: bool
 
 
 def complete_checks(
-    report: dict[str, Any], groups: dict[str, list[Any]] | None
+    report: dict[str, Any],
+    totals: Equality,
+    previews: dict[str, tuple[bool, bool]],
 ) -> None:
-    """Resolve equality checks only when every partition supplied every hash."""
+    """Apply cross-partition equality checks only with complete hash coverage."""
     coverage = report["coverage"]["scan"]
-    if groups is None or sum(v[0] for v in groups.values()) != coverage["processed"]:
+    if not coverage["complete"] or totals.processed != coverage["processed"]:
         report["warnings"].append(
-            "Global duplicate checks need all hashes and at most 8,192 distinct groups. Run lens inspect --full locally."
+            "Global equality checks require a complete content hash for every record."
         )
         return
-    splits = {v[1] for v in groups.values() if v[1]}
     for check in report["checks"]:
         name = check["name"]
         if name == "duplicate":
-            sizes = [v[0] for v in groups.values() if v[0] > 1]
+            affected, groups = totals.duplicate_count, totals.duplicate_groups
         elif name == "split leakage":
-            sizes = [v[0] for v in groups.values() if v[2]]
-            if not sizes and len(splits) < 2:
+            if not totals.multiple_splits:
                 check["message"] = "At least two known splits are required"
                 continue
+            affected, groups = totals.leakage_count, totals.leakage_groups
         else:
             continue
-        affected = sum(sizes)
         check.update(
             status=("warning" if name == "duplicate" else "fail")
             if affected
             else "pass",
             count=affected,
-            groups=len(sizes),
+            groups=groups,
             coverage=coverage,
-            message=f"{affected} affected in {len(sizes)} groups",
+            message=f"{affected} affected in {groups} groups",
         )
     for sample in report["previews"]:
-        group = groups.get(sample.get("hash"))
-        if group is not None:
-            for name, found in (
-                ("duplicate", group[0] > 1),
-                ("split leakage", group[2]),
-            ):
+        key = sample.get("hash")
+        if key in previews:
+            duplicate, leaked = previews[key]
+            for name, found in (("duplicate", duplicate), ("split leakage", leaked)):
                 if found and name not in sample["issues"]:
                     sample["issues"].append(name)
             sample["issues"].sort()
-
-
-def join_hashes(
-    previous: dict[str, list[Any]] | None,
-    current: dict[str, list[Any]] | None,
-) -> dict[str, list[Any]] | None:
-    if previous is None or current is None:
-        return None
-    merged = deepcopy(previous)
-    for key, (count, split, leaked) in current.items():
-        group = merged.setdefault(key, [0, split, False])
-        group[0] += count
-        group[1] = group[1] or split
-        group[2] = group[2] or leaked or bool(split and group[1] != split)
-        if len(merged) > 8192:
-            return None
-    return merged

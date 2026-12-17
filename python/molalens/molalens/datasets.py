@@ -1,8 +1,10 @@
 """Inspect selected dataset sources in place."""
 
+import json
 import os
-from collections import Counter, defaultdict
 from pathlib import Path
+
+from moladata._data import DatasetSummary
 
 from . import adapters, images, index, tables
 from .schema import validate_report
@@ -56,26 +58,6 @@ def _paths(path, output):
             if name.startswith(".") or file.is_symlink() or not file.is_file():
                 continue
             yield file.relative_to(path).as_posix()
-
-
-def _check(name, count, coverage, groups=None, available=True):
-    complete = coverage["complete"] and available
-    status = "unknown"
-    if count:
-        status = "warning" if name in {"long text", "duplicate"} else "fail"
-    elif complete:
-        status = "pass"
-    message = f"{count} affected" if count or complete else "Not fully checked"
-    if groups is not None and (count or complete):
-        message += f" in {groups} groups"
-    return {
-        "name": name,
-        "status": status,
-        "count": count if count or complete else None,
-        "groups": groups if count or complete else None,
-        "message": message,
-        "coverage": coverage | {"complete": complete},
-    }
 
 
 def inspect(
@@ -143,12 +125,8 @@ def inspect(
             report["warnings"].append(
                 "Found lens_adapter.py. Select it explicitly to run trusted Python."
             )
-        counts = Counter()
-        splits = Counter()
-        classes = defaultdict(Counter)
-        instances = Counter()
-        dimensions = Counter()
-        hashed = count = 0
+        aggregate = DatasetSummary()
+        count = 0
         args = {"adapter": adapter} if adapter else {}
         if streams:
             if producer is not tables.records:
@@ -161,59 +139,50 @@ def inspect(
             count += 1
             if progress and count % 256 == 0:
                 progress(count, structure.get("rows"))
-            hashed += int(bool(item.get("hash")))
-            counts.update(set(item["issues"]))
-            split = item.get("split")
-            if split:
-                splits[split] += 1
-            for label in set(item["labels"]):
-                classes[label][split or "unassigned"] += 1
-            instances.update(item.get("instances", {}))
+            size = None
             if "width" in item:
-                dimensions[item["width"], item["height"], item["channels"]] += 1
-            if len(classes) > 100000 or len(splits) > 1024:
-                raise ValueError("Too many classes or splits")
+                size = (item["width"], item["height"], item["channels"])
+            aggregate.add(
+                item["labels"],
+                item.get("split") or "",
+                item["issues"],
+                item.get("instances", {}),
+                bool(item.get("hash")),
+                size,
+            )
         if progress:
             progress(count, structure.get("rows"))
-        total = structure.get("rows")
-        complete = total == count
-        method = (
-            "all records"
-            if complete
-            else (
-                "seeded files"
-                if modality == "image"
-                else "seeded row-group prefixes"
-                if fmt in ("parquet", "pq")
-                else "prefix"
+        stats = report["stats"]
+        fields = structure.get("fields") or []
+        summary = json.loads(
+            aggregate.result(
+                json.dumps(
+                    {
+                        "total": structure.get("rows"),
+                        "seed": seed,
+                        "format": fmt,
+                        "image": modality == "image",
+                        "text": "text" in report["modalities"],
+                        "chat": any(f["role"] == "chat" for f in fields),
+                        "orphans": stats.get("orphan_count", 0),
+                        "duplicates": db.duplicates(),
+                    }
+                )
             )
         )
-        coverage = {
-            "processed": count,
-            "total": total,
-            "complete": complete,
-            "seed": seed,
-            "method": method,
-            "unit": "records",
-        }
-        report["coverage"]["sample"] = coverage
+        report["checks"] = summary["checks"]
+        report["coverage"]["sample"] = summary["coverage"]
         if output is not None:
-            report["coverage"]["index"] = coverage
-        stats = report["stats"]
+            report["coverage"]["index"] = summary["coverage"]
         if producer is tables.records:
             tables.count_bins(db.db, stats, cancel)
-        stats["splits"] = dict(splits)
+        stats["splits"] = summary["splits"]
         stats["classes"] = []
-        for label, by_split in sorted(classes.items()):
-            row = {
-                "name": label,
-                "images": sum(by_split.values()),
-                "instances": instances[label],
-                "splits": dict(by_split),
-            }
-            db.add(row | {"id": label}, "classes")
-            if len(stats["classes"]) < 256:
-                stats["classes"].append(row)
+        while rows := json.loads(aggregate.take_classes()):
+            if not stats["classes"]:
+                stats["classes"] = rows
+            for row in rows:
+                db.add(row | {"id": row["name"]}, "classes")
         for col in stats.get("columns", []):
             db.add(col | {"id": col["name"]}, "columns")
         if column is not None:
@@ -227,11 +196,10 @@ def inspect(
             report["warnings"].append(
                 "Showing the first 256 columns. Use the index for the full list."
             )
-        fields = structure.get("fields") or []
         spec.update(
             fields=fields,
-            classes=sorted(classes)[:256],
-            splits=sorted(splits),
+            classes=[row["name"] for row in stats["classes"]],
+            splits=sorted(stats["splits"]),
             modalities=report["modalities"],
             source=report["source"]["name"],
         )
@@ -242,38 +210,12 @@ def inspect(
             "fields": fields,
             "classes": spec["classes"],
             "splits": spec["splits"],
-            "class_count": len(classes),
+            "class_count": summary["class_count"],
         }
-        if len(classes) > 256:
+        if summary["class_count"] > 256:
             report["warnings"].append(
                 "Showing 256 classes. Use the index for the full list."
             )
-        spec["dimensions"] = [
-            {"width": w, "height": h, "channels": c, "count": n}
-            for (w, h, c), n in dimensions.most_common(100)
-        ]
-        expected = (
-            {"missing file", "unreadable image", "invalid annotation"}
-            if modality == "image"
-            else {"empty value"}
-        )
-        if "text" in report["modalities"]:
-            expected.add("long text")
-            if any(f["role"] == "chat" for f in fields):
-                expected.add("empty turn")
-        if stats.get("orphan_count"):
-            counts["orphan annotation"] = stats["orphan_count"]
-        outcomes = [
-            _check(name, counts[name], coverage)
-            for name in sorted(expected | counts.keys())
-        ]
-        for name, (affected, groups) in db.duplicates().items():
-            scope = coverage | {
-                "processed": hashed,
-                "complete": complete and hashed == count,
-            }
-            available = name != "split leakage" or len(splits) > 1
-            outcomes.append(_check(name, affected, scope, groups, available))
-        report["checks"] = outcomes
+        spec["dimensions"] = summary["dimensions"]
         report["capabilities"] += ["sample", "check"] + (["index"] if output else [])
     return validate_report(report)

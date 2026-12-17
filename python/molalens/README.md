@@ -56,4 +56,4 @@ These are the locally tested targets. Run the build separately with each Python 
 
 In the local viewer, open **Spec** and select **Change** to edit the label, split, ID or model interface. Confirm, then save the workspace. Lens reuses these choices when reopening an unchanged source. It keeps the original measured counts. A changed label takes effect in compatibility checks. Reopening a changed source clears its confirmations.
 
-When combining completed registry partitions, Lens counts duplicates by full content hash and tracks distinct splits. The checkpoint holds at most 8,192 distinct hashes. A missing hash, an incomplete partition index or a larger checkpoint leaves global equality checks unknown. The local index uses SQLite for this grouping.
+When combining completed registry partitions, Lens counts duplicates by full content hash and tracks distinct splits. Lens streams groups of up to 512 hashes from the local SQLite index. The registry checkpoints aggregate counts and split fingerprints with each completed partition. If any record lacks a complete hash, global equality checks stay unknown.

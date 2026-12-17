@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import math
-from collections import Counter
 from itertools import islice
 from pathlib import Path
+
+from moladata._data import align_tensors, finish_diff
 
 from ._tensors import (
     RangeSource,
@@ -24,10 +25,20 @@ _MAX_SHARDS = 256
 _MAX_METADATA = 8 << 20
 
 
-def _json(root, name):
-    file = selected_file(root, name)
-    with file.open("rb") as stream:
-        raw = stream.read(_MAX_METADATA + 1)
+def _json(root, name, remote):
+    if remote is not None:
+        source = remote[name]
+        if source.size > _MAX_METADATA:
+            raise ValueError("Metadata exceeds 8 MiB")
+        step = 4 << 20
+        raw = b"".join(
+            source.read(offset, min(source.size - offset, step))
+            for offset in range(0, source.size, step)
+        )
+    else:
+        file = selected_file(root, name)
+        with file.open("rb") as stream:
+            raw = stream.read(_MAX_METADATA + 1)
     if len(raw) > _MAX_METADATA:
         raise ValueError("Metadata exceeds 8 MiB")
     try:
@@ -39,11 +50,11 @@ def _json(root, name):
     return result
 
 
-def _configuration(folder, spec, warnings):
+def _configuration(folder, spec, warnings, files, remote):
     declared = spec.setdefault("declared", {})
     inferred = spec.setdefault("inferred", {})
-    if (folder / "config.json").exists():
-        config = _json(folder, "config.json")
+    if "config.json" in files:
+        config = _json(folder, "config.json", remote)
         for key in (
             "model_type",
             "num_labels",
@@ -103,9 +114,9 @@ def _configuration(folder, spec, warnings):
             )
         ):
             declared["classes"] = [labels[str(i)] for i in range(len(labels))]
-    if (folder / "tokenizer.json").exists():
+    if "tokenizer.json" in files:
         try:
-            tokenizer = _json(folder, "tokenizer.json")
+            tokenizer = _json(folder, "tokenizer.json", remote)
         except (TypeError, ValueError) as exc:
             warnings.append(f"Tokenizer unavailable. {exc}")
             return
@@ -133,16 +144,20 @@ def _configuration(folder, spec, warnings):
             )
 
 
-def _parts(folder, report):
-    names = sorted(islice((p.name for p in folder.iterdir()), 4097))
+def _parts(folder, report, remote):
+    names = (
+        sorted(n for n in remote if "/" not in n)
+        if remote is not None
+        else sorted(islice((p.name for p in folder.iterdir()), 4097))
+    )
     if len(names) > 4096:
         raise ValueError("Select a model folder with at most 4096 entries")
-    _configuration(folder, report["spec"], report["warnings"])
+    _configuration(folder, report["spec"], report["warnings"], names, remote)
     indexes = [
         n for n in names if n.endswith((".safetensors.index.json", ".bin.index.json"))
     ]
     if indexes:
-        index = _json(folder, indexes[0])
+        index = _json(folder, indexes[0], remote)
         weights = index.get("weight_map")
         if (
             not isinstance(weights, dict)
@@ -201,18 +216,15 @@ def _interface(report):
 
 
 def _load(
-    path: Path, report: dict, remote: RangeSource | None = None
+    path: Path, report: dict, remote: dict[str, RangeSource] | None = None
 ) -> tuple[list[dict], dict[str, Tensor]]:
-    from .probe import probe
+    from .probe import probe, probe_reader
 
-    if remote and report["structure"]["format"] != "safetensors":
-        raise ValueError("Expected one safetensors file")
-    folder = remote is None and path.is_dir()
-    names, index = (
-        _parts(path, report)
-        if folder
-        else ([path.as_posix() if remote else path.name], None)
-    )
+    folder = len(remote) > 1 if remote is not None else path.is_dir()
+    if folder:
+        names, index = _parts(path, report, remote)
+    else:
+        names, index = list(remote) if remote is not None else [path.name], None
     if len(names) > _MAX_SHARDS:
         raise ValueError("Too many model shards")
     layers = []
@@ -220,8 +232,20 @@ def _load(
     tensors = {}
     shards = []
     for name in names:
-        file = selected_file(path, name) if folder else path
-        part = probe(file) if folder else report
+        source = None
+        if remote is not None:
+            if name not in remote:
+                raise ValueError(
+                    "Referenced shard is missing from the selected inventory"
+                )
+            file = Path(name)
+            source = remote[name]
+            part = probe_reader(name, source.size, source.read) if folder else report
+            if part["structure"]["format"] not in {"safetensors", "gguf"}:
+                raise ValueError("Expected safetensors or GGUF metadata")
+        else:
+            file = selected_file(path, name) if folder else path
+            part = probe(file) if folder else report
         info = part["structure"]
         if part["kind"] != "model":
             raise ValueError("Expected a model file")
@@ -236,7 +260,7 @@ def _load(
             elif info["format"] != report["structure"]["format"]:
                 raise ValueError("Shard formats disagree")
         try:
-            storage = {} if remote else storages(file, info)
+            storage = {} if source else storages(file, info)
         except (ValueError, OSError, OverflowError) as exc:
             storage = {}
             report["warnings"].append(
@@ -249,7 +273,7 @@ def _load(
             {
                 "path": name,
                 "tensors": len(items),
-                "size_bytes": remote.size if remote else file.stat().st_size,
+                "size_bytes": source.size if source else file.stat().st_size,
             }
         )
         for item in items:
@@ -282,7 +306,7 @@ def _load(
             layer.update(path=name, params=count)
             layers.append(layer)
             try:
-                ref = tensor(file, item, storage, allow_external=folder, remote=remote)
+                ref = tensor(file, item, storage, allow_external=folder, remote=source)
                 tensors[key] = ref
                 if ref.path != file:
                     layer["external"] = ref.path.relative_to(path).as_posix()
@@ -312,7 +336,7 @@ def inspect(
     limit=1000,
     output=None,
     select=None,
-    remote: RangeSource | None = None,
+    remote: dict[str, RangeSource] | None = None,
 ) -> dict:
     """Measure readable tensors in a selected model or folder."""
     path = Path(path)
@@ -341,7 +365,7 @@ def inspect(
         name = layer["name"]
         if name in tensors:
             item = tensors[name]
-            if remote and not remote.reserve(item.count, item.dtype.itemsize, full):
+            if item.remote and not item.remote.fits(item.count, item.width, full):
                 layer["reason"] = "Tensor sample exceeds the remaining read budget"
                 continue
             try:
@@ -395,7 +419,11 @@ def inspect(
         from .index import build
 
         shards = {row["path"]: row for row in report["structure"]["shards"]}
-        if remote is None and path.is_dir():
+        if remote is not None:
+            for rel, source in remote.items():
+                if not any(part.startswith(".") for part in Path(rel).parts):
+                    shards.setdefault(rel, {"path": rel, "size_bytes": source.size})
+        elif path.is_dir():
             import os
 
             for current, dirs, names in os.walk(path, followlinks=False):
@@ -434,7 +462,7 @@ def _checkpoint(path):
         raise ValueError(
             "Incomplete checkpoint metadata. Tensor membership is uncertain."
         )
-    return {v["name"]: v for v in layers}, tensors
+    return layers, tensors
 
 
 def diff(before, after) -> dict:
@@ -446,31 +474,9 @@ def diff(before, after) -> dict:
     before, after = Path(before), Path(after)
     left, a = _checkpoint(before)
     right, b = _checkpoint(after)
-    rows = []
-    for name in sorted(left.keys() | right.keys()):
-        old, new = left.get(name), right.get(name)
-        row = {"name": name, "before": old, "after": new, "relative_l2": None}
-        if old is None or new is None:
-            row["status"] = "added" if old is None else "removed"
-        else:
-            row["dtype_changed"] = old["dtype"] != new["dtype"]
-            row["shape_changed"] = old["shape"] != new["shape"]
-            if row["shape_changed"]:
-                row["status"] = "reshaped"
-            elif name not in a or name not in b:
-                row.update(
-                    status="unknown", reason=old.get("reason") or new.get("reason")
-                )
-            else:
-                row.update(distance(a[name], b[name]))
-                if row["status"] == "same" and row["dtype_changed"]:
-                    row["status"] = "dtype changed"
-        rows.append(row)
-    counts = Counter(r["status"] for r in rows)
-    return {
-        "kind": "diff",
-        "before": before.name,
-        "after": after.name,
-        "stats": dict(counts),
-        "layers": rows,
-    }
+    rows = json.loads(align_tensors(json.dumps(left), json.dumps(right)))
+    for row in rows:
+        if row["status"] == "aligned":
+            name = row["name"]
+            row.update(distance(a[name], b[name]))
+    return json.loads(finish_diff(before.name, after.name, json.dumps(rows)))

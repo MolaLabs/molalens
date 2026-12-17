@@ -1,16 +1,15 @@
 """Profile finite values, classes and character lengths in bounded batches."""
 
 import base64
-import bisect
 import itertools
 import json
 import math
 import random
 from pathlib import Path
 
-import numpy as np
 import pyarrow as pa
-from moladata.dataset import Field
+from moladata._data import DatasetHistogram, dataset_distribution, dataset_role
+from moladata.dataset import Field, frequencies
 from moladata.sources import read
 from pyarrow import csv, parquet
 
@@ -27,21 +26,6 @@ SUFFIXES = {
     ".arrow",
     ".ipc",
     ".feather",
-}
-_ROLES = {
-    "id": "id",
-    "sample_id": "id",
-    "label": "label",
-    "target": "label",
-    "class": "label",
-    "fraud": "label",
-    "is_fraud": "label",
-    "isfraud": "label",
-    "split": "split",
-    "partition": "split",
-    "text": "text",
-    "messages": "chat",
-    "conversations": "chat",
 }
 _BATCH = 512
 
@@ -80,7 +64,31 @@ class Column:
 
     def result(self):
         field = self.field
-        info = field.finish(20)
+        finite, zeros, nan, inf, moments = field.acc.result()
+        if field.kind in ("numeric", "text"):
+            info = {
+                "type": field.dtype,
+                "kind": field.kind,
+                "infinite": inf,
+                "finite": finite,
+                "units": "characters" if field.kind == "text" else "value",
+            }
+            if field.kind == "text":
+                categories = field.categories
+                info["top"] = frequencies(categories)[:10] if categories else []
+                info["distinct"] = len(categories) if categories is not None else None
+            if moments:
+                mean, std, low, high, _ = moments
+                if field.integer_bounds is not None:
+                    low, high = field.integer_bounds
+                    if low < -(2**53) or high > 2**53:
+                        info["precision"] = "float64 estimates, exact integer bounds"
+                info.update(mean=mean, std=std, min=low, max=high)
+                info.update(
+                    json.loads(dataset_distribution(field.acc.sample(), finite))
+                )
+        else:
+            info = field.finish(20)
         info.update(
             name=self.name,
             role=self.role,
@@ -88,25 +96,7 @@ class Column:
             if self.distinct is not None
             else info.get("distinct"),
         )
-        finite, zeros, nan, inf, _ = field.acc.result()
         info.update(missing=field.nulls, zeros=zeros, nan=nan, inf=inf)
-        if finite:
-            values = field.acc.sample()
-            p1, p50, p99 = np.quantile(values, [0.01, 0.5, 0.99])
-            info.update(
-                p1=float(p1),
-                p50=float(p50),
-                p99=float(p99),
-                quantile_sample=len(values),
-            )
-            dist = info.pop("distribution")
-            info["histogram"] = [
-                {"low": low, "high": high, "count": n}
-                for low, high, n in zip(
-                    dist["edges"], dist["edges"][1:], dist["counts"]
-                )
-            ]
-            info["histogram_method"] = dist["method"]
         return info
 
 
@@ -335,7 +325,7 @@ def records(root, paths, report, full, seed, limit, adapter=None, streams=None):
         if not columns:
             capacity = max(128, min(16384, 500000 // max(1, len(names))))
             for field in batch.schema:
-                role = _ROLES.get(field.name.lower(), "feature")
+                role = dataset_role(field.name)
                 if field.name == declared.get("label"):
                     role = "label"
                 if role != "feature":
@@ -438,17 +428,9 @@ def count_bins(db, stats, cancel=None):
         ):
             continue
         low, high = float(field["min"]), float(field["max"])
-        edges = (
-            sorted(set(np.linspace(low, high, 21).tolist()))
-            if low != high
-            else [low, high]
-        )
-        if not all(math.isfinite(edge) for edge in edges):
-            continue
         columns[None if field is stats.get("length") else field["name"]] = (
             field,
-            edges,
-            [0] * (len(edges) - 1),
+            DatasetHistogram(low, high),
         )
     if not columns:
         return
@@ -458,16 +440,12 @@ def count_bins(db, stats, cancel=None):
         if i % 256 == 0 and cancel and cancel():
             raise InterruptedError("Inspection cancelled")
         record = json.loads(body)
-        for key, (_, edges, counts) in columns.items():
+        for key, (_, histogram) in columns.items():
             value = record.get("length") if key is None else record["values"].get(key)
             if isinstance(value, str):
                 value = len(value)
-            if type(value) not in (int, float) or not edges[0] <= value <= edges[-1]:
-                continue
-            counts[min(len(counts) - 1, bisect.bisect_right(edges, value) - 1)] += 1
-    for field, edges, counts in columns.values():
+            if type(value) in (int, float):
+                histogram.add(value)
+    for field, histogram in columns.values():
         field["histogram_method"] = "indexed records"
-        field["histogram"] = [
-            {"low": low, "high": high, "count": count}
-            for low, high, count in zip(edges, edges[1:], counts)
-        ]
+        field["histogram"] = json.loads(histogram.result())

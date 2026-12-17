@@ -1,6 +1,8 @@
 """Inspect a bounded inventory over a caller-provided byte transport."""
 
 import tempfile
+from copy import deepcopy
+from functools import partial as bind
 from pathlib import Path, PurePosixPath
 
 from . import datasets, models
@@ -8,6 +10,10 @@ from ._tensors import RangeSource
 from .api import inspect
 from .privacy import portable
 from .probe import identify
+
+
+class _RangeLimit(ValueError):
+    pass
 
 
 def inspect_ranges(
@@ -62,32 +68,57 @@ def inspect_ranges(
             if report["source"]["name"] == root.name:
                 report["source"]["name"] = "folder"
         else:
+            headers = {}
+
+            def available(length, steps):
+                return length <= budget and steps <= requests
 
             def bounded_read(index, start, length):
                 nonlocal budget, requests
-                if length > budget or requests <= 0:
-                    raise ValueError("Insufficient range budget")
+                if start < 0 or length < 0 or start + length > files[index].size:
+                    raise ValueError("Invalid source range")
+                if not length:
+                    return b""
+                if (index, start, length) in headers:
+                    return headers[index, start, length]
+                if not available(length, 1):
+                    raise _RangeLimit("Insufficient range budget")
                 budget -= length
                 requests -= 1
-                return read(index, start, length)
+                data = read(index, start, length)
+                if len(data) != length:
+                    raise ValueError("Short source read")
+                return data
 
-            report = identify(manifest, bounded_read)
+            def probe_read(index, start, length):
+                data = bounded_read(index, start, length)
+                headers[index, start, length] = data
+                return data
+
+            report = identify(manifest, probe_read)
             fmt = report["structure"]["format"]
-            if fmt == "safetensors" and len(files) == 1:
-                source = RangeSource(
-                    files[0].size,
-                    lambda start, size: bounded_read(0, start, size),
-                    budget,
-                    requests,
-                )
-                report = models.inspect(
-                    Path(names[0]),
-                    report,
-                    full=full,
-                    output=output,
-                    limit=limit,
-                    remote=source,
-                )
+            if not partial and (
+                fmt in ("safetensors", "gguf")
+                or fmt == "transformers"
+                and any(n.lower().endswith(".safetensors") for n in names)
+            ):
+                remote = {
+                    name: RangeSource(size, bind(bounded_read, i), available)
+                    for i, (name, size) in enumerate(manifest)
+                }
+                try:
+                    report = models.inspect(
+                        root,
+                        deepcopy(report),
+                        full=full,
+                        output=output,
+                        limit=limit,
+                        remote=remote,
+                    )
+                except _RangeLimit:
+                    report["warnings"].append(
+                        "Metadata only. Model headers exceed the read budget."
+                    )
             elif fmt in ("csv", "tsv", "parquet") and all(
                 Path(n).suffix.lower()
                 in {"." + fmt, ".pq" if fmt == "parquet" else "." + fmt}

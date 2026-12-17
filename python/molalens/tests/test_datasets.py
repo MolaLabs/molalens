@@ -258,3 +258,53 @@ def test_column_beyond_summary_and_invalid_selection(tmp_path):
     with pytest.raises(ValueError, match="No column named absent"):
         lens.inspect(source, "absent", output=output)
     assert (output / "current").read_text() == revision
+
+
+def test_more_classes_than_fit_in_the_report(tmp_path):
+    source = tmp_path / "labels.csv"
+    source.write_text(
+        "label,split\n" + "".join(f"class-{i:03},train\n" for i in reversed(range(260)))
+    )
+    output = tmp_path / "out"
+    result = datasets.inspect(source, probe(source), full=True, output=output)
+    assert len(result["stats"]["classes"]) == 256
+    assert result["spec"]["classes"][0] == "class-000"
+    assert result["spec"]["measured"]["class_count"] == 260
+    page = index.page(output, "classes", q="class-259")
+    assert page["count"] == 1
+    assert page["items"][0]["splits"] == {"train": 1}
+    leakage = next(c for c in result["checks"] if c["name"] == "split leakage")
+    assert leakage["status"] == "unknown"
+    assert leakage["count"] is None
+
+
+def test_native_column_distribution_keeps_integer_bounds_and_missing_values(tmp_path):
+    import pyarrow as pa
+
+    source = tmp_path / "fields.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "number": pa.array([2**60 + 1, 2**60 + 2, None, None], type=pa.int64()),
+                "value": [0.0, float("nan"), float("inf"), None],
+                "text": ["🙂例", "ü", "", None],
+            }
+        ),
+        source,
+    )
+    report = datasets.inspect(source, probe(source), full=True)
+    number, value, text = report["stats"]["columns"]
+    assert number["max"] == 2**60 + 2
+    assert number["missing"] == 2
+    assert (
+        value["finite"]
+        == value["zeros"]
+        == value["nan"]
+        == value["inf"]
+        == value["missing"]
+        == 1
+    )
+    assert value["quantile_sample"] == 1
+    assert text["p50"] == 1
+    assert text["max"] == 2
+    assert sum(bin["count"] for bin in text["histogram"]) == 3
