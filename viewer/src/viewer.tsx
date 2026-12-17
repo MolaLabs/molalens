@@ -1,0 +1,433 @@
+import { useState, type ComponentType } from 'react';
+import {
+  Facts,
+  Header,
+  Tabs,
+  fmt,
+  list,
+  obj,
+  scope,
+  size,
+  str,
+  title,
+  type Data,
+  type PanelProps,
+  type ViewerProps,
+  type ViewerState,
+} from './core';
+import { Classes, Columns, DatasetView } from './data';
+import { ExportDialog } from './export';
+import { Checks, Graph, ModelView } from './model';
+import { validateReport, type Report } from './schema';
+
+export function FileInspector({
+  file,
+  onFile,
+}: {
+  file: Data;
+  onFile?: ViewerProps['onFile'];
+}) {
+  return (
+    <div className="lv-card">
+      <h2>{fmt(file.path)}</h2>
+      <Facts
+        items={{
+          Format: file.format,
+          Size: file.size_bytes == null ? undefined : size(file.size_bytes),
+          Checksum: file.hash,
+          ...obj(file.stats),
+        }}
+      />
+      {onFile && (
+        <button
+          className="lv-link"
+          onClick={() => onFile(str(file.path), obj(file.locator))}
+        >
+          Open in Files →
+        </button>
+      )}
+    </div>
+  );
+}
+function Spec({ report, onConfirm }: PanelProps) {
+  const { spec, kind } = report;
+  const inferred = obj(spec.inferred),
+    confirmed = obj(spec.confirmed),
+    declared = obj(spec.declared);
+  const [edit, setEdit] = useState(false),
+    [values, setValues] = useState<Data>({});
+  const fields =
+    kind === 'dataset'
+      ? ['label', 'split', 'id', 'licence']
+      : ['task', 'input_modality', 'output_modality'];
+  const data = Object.fromEntries(
+    Object.entries({ ...inferred, ...declared, ...confirmed }).filter(
+      ([k, v]) => v != null && !['fields', 'classes'].includes(k),
+    ),
+  );
+  const editable = Object.keys(data).length > 0;
+  return (
+    <div className="lv-card">
+      <div className="lv-tools">
+        <h2>{kind === 'model' ? 'Interface' : 'Spec'}</h2>
+        {onConfirm && (
+          <>
+            <button
+              onClick={() => {
+                setValues({});
+                setEdit(!edit);
+              }}
+            >
+              {edit ? 'Cancel' : 'Change'}
+            </button>
+            <button
+              disabled={!editable && !Object.keys(values).length}
+              onClick={() => {
+                onConfirm({ ...confirmed, ...data, ...values });
+                setEdit(false);
+              }}
+            >
+              Confirm
+            </button>
+          </>
+        )}
+      </div>
+      {edit ? (
+        fields.map((k) => (
+          <label key={k}>
+            {k}
+            <input
+              value={str(values[k] ?? data[k])}
+              onChange={(e) => setValues({ ...values, [k]: e.target.value })}
+            />
+          </label>
+        ))
+      ) : !editable ? (
+        <p>
+          {kind === 'model'
+            ? 'No declared input or output.'
+            : 'No declared label or split.'}{' '}
+          {onConfirm ? 'Use Change to add details.' : ''}
+        </p>
+      ) : (
+        <Facts
+          items={Object.fromEntries(
+            Object.entries(data).map(([k, v]) => [
+              k +
+                (k in confirmed
+                  ? ' · confirmed'
+                  : k in declared
+                    ? ' · declared'
+                    : ' · inferred'),
+              v,
+            ]),
+          )}
+        />
+      )}
+      <details>
+        <summary>All fields</summary>
+        <Facts items={spec} />
+      </details>
+    </div>
+  );
+}
+function ReportChecks({ report, update, page }: PanelProps) {
+  const samples = tabsFor(report).includes('Samples') ? 'Samples' : 'Rows';
+  const affected = new Set(
+    report.previews.flatMap((row) =>
+      Array.isArray(row.issues) ? row.issues : [],
+    ),
+  );
+  return (
+    <Checks
+      checks={report.checks}
+      inspect={
+        report.kind === 'dataset'
+          ? (name) =>
+              page || affected.has(name)
+                ? () =>
+                    update({
+                      tab: samples,
+                      query: { issue: name },
+                      scroll: 0,
+                      selection: undefined,
+                    })
+                : undefined
+          : undefined
+      }
+    />
+  );
+}
+
+function Overview(props: PanelProps) {
+  const { report: r, update } = props;
+  const image = r.modalities.includes('image');
+  const cover = Object.fromEntries(
+    Object.entries(r.coverage).map(([k, v]) => {
+      const c = obj(v);
+      const detail = [
+        c.processed == null
+          ? ''
+          : fmt(c.processed) + (c.total == null ? '' : ' of ' + fmt(c.total)),
+        str(c.unit),
+        str(c.method),
+        c.seed == null ? '' : 'seed ' + fmt(c.seed),
+        c.complete === false ? 'partial' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      return [k, detail || fmt(v)];
+    }),
+  );
+  const classes = list(r.stats.classes),
+    max = classes.reduce((n, c) => Math.max(n, numImages(c)), 1);
+  function numImages(c: Data) {
+    return typeof c.images === 'number' ? c.images : 0;
+  }
+  return (
+    <>
+      <div className="lv-meta">
+        {Object.entries(
+          r.kind === 'model'
+            ? {
+                Format: r.structure.format,
+                Tensors: r.stats.tensors,
+                Parameters: r.stats.params,
+              }
+            : {
+                Rows: r.structure.rows,
+                Columns: list(r.structure.fields).length || undefined,
+                Classes: list(r.stats.classes).length || undefined,
+                Sample: scope(r),
+              },
+        )
+          .filter(([, v]) => v != null)
+          .map(([k, v]) => (
+            <div key={k}>
+              <small>{k}</small>
+              {fmt(v)}
+            </div>
+          ))}
+      </div>
+      <div className="lv-duo">
+        <div>
+          <Spec {...props} />
+          <div className="lv-card">
+            <h2>Coverage</h2>
+            <Facts items={cover} />
+          </div>
+        </div>
+        <div>
+          {!!classes.length && (
+            <div className="lv-card">
+              <div className="lv-tools">
+                <h2>
+                  {r.modalities.includes('image')
+                    ? 'Images per class'
+                    : 'Label balance'}
+                </h2>
+                <button
+                  className="lv-link"
+                  onClick={() => update({ tab: image ? 'Classes' : 'Columns' })}
+                >
+                  Explore →
+                </button>
+              </div>
+              {classes.slice(0, 8).map((c) => (
+                <button
+                  key={str(c.name)}
+                  className="lv-tools lv-class"
+                  onClick={() =>
+                    update({
+                      tab: image ? 'Samples' : 'Rows',
+                      query: { label: str(c.name) },
+                      scroll: 0,
+                      selection: undefined,
+                    })
+                  }
+                >
+                  <span>{fmt(c.name)}</span>
+                  <progress max={max} value={numImages(c)} />
+                  {fmt(c.images)}
+                </button>
+              ))}
+            </div>
+          )}
+          {Object.keys(obj(r.stats.splits)).length > 0 && (
+            <div className="lv-card">
+              <h2>Splits</h2>
+              <Facts items={obj(r.stats.splits)} />
+            </div>
+          )}
+          <ReportChecks {...props} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+const plugins = new Map<string, ComponentType<PanelProps>>();
+export function registerViewer(
+  modality: string,
+  component: ComponentType<PanelProps>,
+) {
+  plugins.set(modality, component);
+  return () => plugins.delete(modality);
+}
+export function tabsFor(r: Report) {
+  const model = r.kind === 'model',
+    images = r.modalities.includes('image'),
+    text = r.modalities.includes('text');
+  const graph = list(r.structure.nodes).length > 0;
+  return [
+    ...(model
+      ? ['Layers', ...(graph ? ['Graph'] : [])]
+      : images
+        ? ['Samples', 'Classes']
+        : text
+          ? ['Samples', 'Columns']
+          : ['Columns', 'Rows']),
+    'Checks',
+    'Spec',
+  ];
+}
+export function LensViewer(props: ViewerProps) {
+  const r = validateReport(props.report);
+  const [state, set] = useState<ViewerState>(props.initialState ?? {}),
+    [review, showReview] = useState(false);
+  const tabs = tabsFor(r),
+    controlled = !!props.tab;
+  const samples = tabs.includes('Samples') ? 'Samples' : 'Rows';
+  const explore = tabs.includes('Layers')
+    ? 'Layers'
+    : tabs.includes('Classes')
+      ? 'Classes'
+      : 'Columns';
+  const outer = (t: string) =>
+    t === samples
+      ? 'Preview'
+      : ['Overview', 'Checks', 'Spec'].includes(t)
+        ? 'Overview'
+        : 'Explore';
+  const fallback =
+    props.tab === 'Explore'
+      ? explore
+      : props.tab === 'Preview'
+        ? samples
+        : props.tab || tabs[0];
+  const active =
+    state.tab &&
+    (controlled ? outer(state.tab) === props.tab : tabs.includes(state.tab))
+      ? state.tab
+      : fallback;
+  function update(patch: ViewerState) {
+    const next = { ...state, ...patch };
+    set(next);
+    props.onStateChange?.(next);
+    if (patch.tab)
+      props.onTabChange?.(controlled ? outer(patch.tab) : patch.tab);
+  }
+  const panel = { ...props, report: r, state, update };
+  const warnings = r.warnings.filter(
+    (w) =>
+      active !== 'Layers' ||
+      !r.structure.safe_mode ||
+      !w.startsWith('Safe mode.'),
+  );
+  const Plugin = plugins.get(r.modalities.find((m) => plugins.has(m)) ?? '');
+  const meta =
+    r.kind === 'model'
+      ? {
+          Model: r.structure.format,
+          Params: r.stats.params,
+          Tensors: r.stats.tensors,
+          Task: obj(r.spec.inferred).task,
+        }
+      : {
+          Kind: r.modalities.join(' · '),
+          Rows: r.structure.rows,
+          Columns: list(r.structure.fields).length || undefined,
+          Label: r.spec.label ?? obj(r.spec.inferred).label,
+          Classes: list(r.stats.classes).length || undefined,
+        };
+  const exportButton = !props.hideExport && (
+    <button onClick={() => showReview(true)}>Export report</button>
+  );
+  return (
+    <div className="lens-viewer">
+      {!controlled && (
+        <Header
+          name={title(r)}
+          items={{
+            ...meta,
+            Files:
+              typeof r.structure.files === 'number'
+                ? r.structure.files
+                : undefined,
+            Size:
+              r.source.size_bytes == null
+                ? undefined
+                : size(r.source.size_bytes),
+          }}
+        >
+          {exportButton}
+        </Header>
+      )}
+      <div className="lv-tools">
+        {!controlled ? (
+          <Tabs tabs={tabs} active={active} change={(tab) => update({ tab })} />
+        ) : props.tab === 'Explore' && tabs.includes('Graph') ? (
+          <Tabs
+            tabs={['Layers', 'Graph']}
+            active={active}
+            change={(tab) => update({ tab })}
+          />
+        ) : (
+          <span>{scope(r)}</span>
+        )}
+        {controlled && exportButton}
+      </div>
+      {warnings.length > 0 && (
+        <div className="lv-notice">
+          {warnings.slice(0, 3).map((w, i) => (
+            <p key={i}>{w}</p>
+          ))}
+          {warnings.length > 3 && (
+            <details>
+              <summary>{warnings.length - 3} more warnings</summary>
+              {warnings.slice(3).map((w, i) => (
+                <p key={i}>{w}</p>
+              ))}
+            </details>
+          )}
+        </div>
+      )}
+      {active === 'Checks' ? (
+        <ReportChecks {...panel} />
+      ) : active === 'Spec' ? (
+        <Spec {...panel} />
+      ) : active === 'Overview' ? (
+        <Overview {...panel} />
+      ) : Plugin ? (
+        <Plugin {...panel} />
+      ) : active === 'Graph' ? (
+        <Graph report={r} />
+      ) : active === 'Layers' ? (
+        <ModelView {...panel} />
+      ) : active === 'Columns' ? (
+        <Columns {...panel} />
+      ) : active === 'Classes' ? (
+        <Classes {...panel} />
+      ) : (
+        <DatasetView {...panel} />
+      )}
+      {review && (
+        <ExportDialog
+          report={r}
+          state={{ ...state, tab: active }}
+          close={() => showReview(false)}
+        />
+      )}
+    </div>
+  );
+}

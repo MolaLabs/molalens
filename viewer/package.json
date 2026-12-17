@@ -1,0 +1,35 @@
+{
+  "name": "@mola/lens-viewer",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./style.css": "./dist/style.css"
+  },
+  "scripts": {
+    "build": "tsc && node build.mjs",
+    "test": "npm run build && node test.mjs"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "react-dom": ">=18"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.2.3",
+    "esbuild": "0.28.2",
+    "playwright": "1.65.1",
+    "prettier": "3.6.2",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "typescript": "5.6.3"
+  }
+}
