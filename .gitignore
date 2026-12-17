@@ -34,3 +34,7 @@ explorer/library/*
 
 # Local path used by earlier builds
 /python/mola
+fixtures/inputs/
+
+node_modules/
+wasm/src/schema.ts

@@ -1,0 +1,17 @@
+{
+  "Report": {
+    "schema_version": "v1", "kind": "kind", "modalities": "strings",
+    "source": "object", "settings": "object", "structure": "object",
+    "stats": "object", "spec": "object", "warnings": "strings",
+    "previews": "records", "checks": "records", "coverage": "object",
+    "capabilities": "strings", "sidecars": "records"
+  },
+  "Sample": {
+    "schema_version": "v1", "id": "string", "path": "string", "locator": "object",
+    "labels": "strings", "stats": "object"
+  },
+  "Annotation": {
+    "schema_version": "v1", "id": "string", "type": "string", "label": "string",
+    "coordinates": "string", "geometry": "object", "extra": "object"
+  }
+}

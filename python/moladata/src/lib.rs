@@ -44,8 +44,48 @@ fn labels16(ids: PyReadonlyArrayDyn<'_, u16>) -> PyResult<Vec<(usize, u64)>> {
 
 #[pymodule]
 fn _data(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(probe_files, m)?)?;
+    m.add_function(wrap_pyfunction!(probe, m)?)?;
     m.add_function(wrap_pyfunction!(rgb, m)?)?;
     m.add_function(wrap_pyfunction!(labels8, m)?)?;
     m.add_function(wrap_pyfunction!(labels16, m)?)?;
     m.add_class::<Column>()
+}
+
+#[pyfunction]
+fn probe(py: Python<'_>, name: &str, size: u64, read: Py<PyAny>) -> PyResult<String> {
+    let mut error = None;
+    let report = lens_reader::probe(name, size, &mut |start, length| match read
+        .call1(py, (start, length))
+        .and_then(|v| v.extract::<Vec<u8>>(py))
+    {
+        Ok(bytes) => Some(bytes),
+        Err(e) => {
+            error = Some(e);
+            None
+        }
+    });
+    if let Some(e) = error {
+        return Err(e);
+    }
+    Ok(report.to_string())
+}
+
+#[pyfunction]
+fn probe_files(py: Python<'_>, files: Vec<(String, u64)>, read: Py<PyAny>) -> PyResult<String> {
+    let mut error = None;
+    let report = lens_reader::inspect_files(&files, &mut |i, start, length| match read
+        .call1(py, (i, start, length))
+        .and_then(|v| v.extract::<Vec<u8>>(py))
+    {
+        Ok(bytes) => Some(bytes),
+        Err(e) => {
+            error = Some(e);
+            None
+        }
+    });
+    if let Some(e) = error {
+        return Err(e);
+    }
+    Ok(report.to_string())
 }

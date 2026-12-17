@@ -1,0 +1,25 @@
+{
+  "name": "@mola/lens-wasm",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./worker.js": "./dist/worker.js",
+    "./reader.wasm": "./dist/reader.wasm"
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "sh build.sh"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1",
+    "typescript": "5.6.3"
+  }
+}

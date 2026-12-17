@@ -13,3 +13,4 @@ crate-type = ["cdylib"]
 mola-data.workspace = true
 pyo3.workspace = true
 numpy.workspace = true
+lens-reader = { path = "../../crates/lens-reader" }
