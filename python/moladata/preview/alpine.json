@@ -1,0 +1,234 @@
+{
+  "schema": 1,
+  "producer": "moladata/0.1.0",
+  "kind": "vision",
+  "name": "Alpine lakes · Synthetic",
+  "rows": 10,
+  "images": {
+    "readable": 10,
+    "pixels": 7372800,
+    "formats": {
+      "memory": 10
+    },
+    "modes": {
+      "RGB": 10
+    },
+    "orientation": {
+      "landscape": 10
+    },
+    "width": {
+      "count": 10,
+      "mean": 1152.0,
+      "std": 0.0,
+      "min": 1152,
+      "max": 1152,
+      "median": 1152.0,
+      "median_sample": 10
+    },
+    "height": {
+      "count": 10,
+      "mean": 640.0,
+      "std": 0.0,
+      "min": 640,
+      "max": 640,
+      "median": 640.0,
+      "median_sample": 10
+    },
+    "channels": [
+      {
+        "name": "R",
+        "mean": 110.87995320638021,
+        "std": 72.67133906924347
+      },
+      {
+        "name": "G",
+        "mean": 111.14277886284722,
+        "std": 59.78187029070774
+      },
+      {
+        "name": "B",
+        "mean": 123.7569384765625,
+        "std": 50.01498679347747
+      }
+    ],
+    "brightness": [
+      259,
+      35676,
+      214171,
+      415617,
+      473483,
+      246126,
+      496608,
+      231079,
+      155315,
+      173984,
+      216249,
+      201450,
+      313260,
+      379403,
+      385955,
+      293610,
+      331466,
+      341542,
+      373192,
+      452912,
+      286244,
+      248086,
+      223008,
+      194922,
+      175981,
+      145213,
+      123550,
+      57170,
+      38640,
+      55561,
+      84477,
+      8591
+    ]
+  },
+  "quality": {
+    "flagged": 2,
+    "counts": {
+      "size mismatch": 1,
+      "missing answer": 1
+    },
+    "examples": [
+      {
+        "row": 9,
+        "id": "Autumn · 09",
+        "issues": [
+          "size mismatch"
+        ],
+        "mask_size": [
+          1152,
+          616
+        ],
+        "image_size": [
+          1152,
+          640
+        ]
+      },
+      {
+        "row": 10,
+        "id": "Morning · 10",
+        "issues": [
+          "missing answer"
+        ],
+        "mask_size": [
+          1152,
+          640
+        ],
+        "image_size": [
+          1152,
+          640
+        ]
+      }
+    ]
+  },
+  "preview_rows": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "seed": 42,
+  "masks": {
+    "aligned": 9,
+    "background": null,
+    "pixels": 6635520,
+    "classes": [
+      {
+        "id": 0,
+        "name": "Sky",
+        "color": "#7ebaff",
+        "pixels": 2285909,
+        "images": 9,
+        "share": 0.34449583453896604
+      },
+      {
+        "id": 1,
+        "name": "Mountain",
+        "color": "#ada0ff",
+        "pixels": 905244,
+        "images": 9,
+        "share": 0.1364239728009259
+      },
+      {
+        "id": 2,
+        "name": "Water",
+        "color": "#50dacc",
+        "pixels": 1356282,
+        "images": 9,
+        "share": 0.2043972439236111
+      },
+      {
+        "id": 3,
+        "name": "Forest",
+        "color": "#ffb65c",
+        "pixels": 1842514,
+        "images": 9,
+        "share": 0.27767439477237654
+      },
+      {
+        "id": 4,
+        "name": "Snow",
+        "color": "#ff859c",
+        "pixels": 109147,
+        "images": 9,
+        "share": 0.016448899257330247
+      },
+      {
+        "id": 5,
+        "name": "Sun",
+        "color": "#93dc7a",
+        "pixels": 136424,
+        "images": 9,
+        "share": 0.020559654706790123
+      }
+    ]
+  },
+  "language": {
+    "complete": 9,
+    "roles": {
+      "user": 10,
+      "assistant": 9
+    },
+    "mode": "qa",
+    "turns": {
+      "count": 10,
+      "mean": 2.0,
+      "std": 0.0,
+      "min": 2,
+      "max": 2,
+      "median": 2.0,
+      "median_sample": 10
+    },
+    "prompt": {
+      "count": 10,
+      "mean": 37.6,
+      "std": 8.2365041127896,
+      "min": 26,
+      "max": 49,
+      "median": 34.5,
+      "median_sample": 10
+    },
+    "answer": {
+      "count": 9,
+      "mean": 40.444444444444436,
+      "std": 10.48926552996084,
+      "min": 22,
+      "max": 56,
+      "median": 38.0,
+      "median_sample": 9
+    },
+    "caption": {
+      "count": 0
+    }
+  }
+}

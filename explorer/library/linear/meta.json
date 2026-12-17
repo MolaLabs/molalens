@@ -1,0 +1,1 @@
+{"name": "Card classifier", "kind": "models", "source": "Synthetic \u00b7 scikit-learn", "version": 1, "created": 7, "files": ["mola.json", "view.html"], "info": "Contributions", "demo": true, "panels": ["Contributions", "Additivity", "Importance", "Weights"]}

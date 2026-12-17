@@ -1,0 +1,29 @@
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "molamodel"
+version = "0.1.0"
+readme = "README.md"
+description = "Inspect model weights and explain predictions in Python."
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "rich>=13"]
+
+[project.scripts]
+molamodel = "molamodel.cli:main"
+
+[project.optional-dependencies]
+torch = ["torch>=2.3", "captum>=0.8"]
+tabular = ["scikit-learn>=1.4", "pandas>=2", "shap>=0.46"]
+transformers = ["torch>=2.3", "transformers>=4.45", "captum>=0.8"]
+files = ["safetensors>=0.5", "onnx>=1.16"]
+test = ["pytest", "ruff", "xgboost", "lightgbm", "torchvision"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "molamodel._core"
+
+[tool.ruff]
+line-length = 108
+extend-exclude = [".cargo-local", "target"]

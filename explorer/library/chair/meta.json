@@ -1,0 +1,1 @@
+{"name": "Chair scan", "kind": "datasets", "source": "Synthetic \u00b7 XYZ", "version": 1, "created": 17, "files": ["mola.json"], "info": "Point cloud", "demo": true}

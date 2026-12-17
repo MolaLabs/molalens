@@ -1,0 +1,1 @@
+{"name": "Transaction risk", "kind": "models", "source": "Synthetic \u00b7 scikit-learn", "version": 1, "created": 9, "files": ["mola.json"], "info": "Logistic regression", "demo": true}

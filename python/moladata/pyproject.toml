@@ -1,0 +1,25 @@
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "moladata"
+version = "0.1.0"
+description = "Profile tables, images, semantic masks and vision-language pairs."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "pyarrow>=16", "rich>=13"]
+
+[project.optional-dependencies]
+vision = ["Pillow>=11.3"]
+test = ["Pillow>=11.3", "pytest", "pandas>=2", "ruff"]
+
+[project.scripts]
+moladata = "moladata.cli:main"
+
+[tool.maturin]
+python-source = "python"
+module-name = "moladata._data"
+
+[tool.ruff]
+line-length = 108

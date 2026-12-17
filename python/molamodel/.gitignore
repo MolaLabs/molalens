@@ -1,0 +1,14 @@
+.venv/
+.cargo-local/
+.cache/
+.ruff_cache/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.so
+*.pyd
+target/
+dist/
+/example.html
+/example.json
+/vision.html

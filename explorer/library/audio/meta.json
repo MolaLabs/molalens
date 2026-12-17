@@ -1,0 +1,1 @@
+{"name": "ChimeNet", "kind": "models", "source": "Synthetic \u00b7 PyTorch", "version": 1, "created": 23, "files": ["mola.json", "view.html"], "info": "Audio", "demo": true, "panels": ["Audio", "Graph", "Modules", "Weights"]}

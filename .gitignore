@@ -1,0 +1,36 @@
+target/
+dist/
+*.so
+*.pyd
+*.egg-info/
+build/
+__pycache__/
+.venv*/
+.*cache*/
+.cargo-local/
+.DS_Store
+
+# Local explorer builds and MolaBoard integration files
+!explorer/dist/
+explorer/node_modules
+explorer/frontend-src
+explorer/molaboard-explore.patch
+explorer/board/ExploreVersion.tsx
+explorer/library/*
+!explorer/library/alpine/
+!explorer/library/audio/
+!explorer/library/chair/
+!explorer/library/linear/
+!explorer/library/meteor/
+!explorer/library/notes/
+!explorer/library/planets/
+!explorer/library/points/
+!explorer/library/qwen/
+!explorer/library/risk-1/
+!explorer/library/risk-2/
+!explorer/library/transactions-1/
+!explorer/library/transactions-2/
+!explorer/library/video/
+
+# Local path used by earlier builds
+/python/mola

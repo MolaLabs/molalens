@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "python/moladata", "python/molamodel"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+mola-core = { path = "crates/mola-core" }
+mola-data = { path = "crates/mola-data" }
+mola-model = { path = "crates/mola-model" }
+numpy = "0.24"
+pyo3 = { version = "0.24", features = ["extension-module"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

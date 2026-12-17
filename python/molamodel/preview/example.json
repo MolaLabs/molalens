@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "title": "Feature contributions",
+  "details": {
+    "method": "linear",
+    "target": "Flag",
+    "reference": "zero",
+    "units": "linear score",
+    "baseline": -3.2139413645327526,
+    "score": -1.541652929296347,
+    "example": "synthetic \u2022 950"
+  },
+  "rows": [
+    {
+      "feature": "Recent transactions",
+      "contribution": 2.083524973551395,
+      "signal": "\u25b0\u25b0\u25b0\u25b0\u25b0\u25b0\u25b0\u25b0\u25b0\u25b0\u25b0\u25b0\u25b0\u25b0"
+    },
+    {
+      "feature": "New device",
+      "contribution": 0.7366613310895144,
+      "signal": "\u25b0\u25b0\u25b0\u25b0\u25b0"
+    },
+    {
+      "feature": "Amount",
+      "contribution": -0.6204187767176994,
+      "signal": "\u25b0\u25b0\u25b0\u25b0"
+    },
+    {
+      "feature": "Distance",
+      "contribution": -0.46064147310534587,
+      "signal": "\u25b0\u25b0\u25b0"
+    },
+    {
+      "feature": "Usual time",
+      "contribution": -0.04902085352333744,
+      "signal": ""
+    },
+    {
+      "feature": "Account age",
+      "contribution": -0.017816766058121065,
+      "signal": ""
+    }
+  ],
+  "values": [
+    -0.6204187767176994,
+    2.083524973551395,
+    0.7366613310895144,
+    -0.017816766058121065,
+    -0.46064147310534587,
+    -0.04902085352333744
+  ]
+}

@@ -1,0 +1,7 @@
+[package]
+name = "mola-data"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mola-core.workspace = true

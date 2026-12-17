@@ -1,0 +1,1 @@
+{"name": "Qwen3-0.6B", "kind": "models", "source": "Qwen/Qwen3-0.6B", "version": 1, "created": 29, "files": ["mola.json", "view.html", "heads.npz"], "info": "Transformer", "demo": true, "panels": ["Attention heads", "Graph", "Modules", "Weights"]}

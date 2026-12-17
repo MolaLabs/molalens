@@ -1,0 +1,51 @@
+use numpy::{PyArray1, PyReadonlyArrayDyn};
+use pyo3::prelude::*;
+
+#[pyclass]
+struct Column(mola_data::Column);
+
+#[pymethods]
+impl Column {
+    #[new]
+    fn new(capacity: usize, seed: u64) -> Self {
+        Self(mola_data::Column::new(capacity, seed))
+    }
+    fn add32(&mut self, values: PyReadonlyArrayDyn<'_, f32>) -> PyResult<()> {
+        self.0.ingest(values.as_slice()?);
+        Ok(())
+    }
+    fn add64(&mut self, values: PyReadonlyArrayDyn<'_, f64>) -> PyResult<()> {
+        self.0.ingest(values.as_slice()?);
+        Ok(())
+    }
+    fn sample<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, self.0.sample())
+    }
+    fn result(&self) -> (u64, u64, u64, u64, Option<[f64; 5]>) {
+        self.0.moments().result()
+    }
+}
+type PixelStats = ([u64; 3], [u64; 3], [u64; 32]);
+#[pyfunction]
+fn rgb(pixels: PyReadonlyArrayDyn<'_, u8>) -> PyResult<PixelStats> {
+    let c = mola_data::vision::rgb(pixels.as_slice()?)
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    Ok((c.sum, c.squares, c.brightness))
+}
+
+#[pyfunction]
+fn labels8(ids: PyReadonlyArrayDyn<'_, u8>) -> PyResult<Vec<(usize, u64)>> {
+    Ok(mola_data::vision::labels8(ids.as_slice()?))
+}
+#[pyfunction]
+fn labels16(ids: PyReadonlyArrayDyn<'_, u16>) -> PyResult<Vec<(usize, u64)>> {
+    Ok(mola_data::vision::labels16(ids.as_slice()?))
+}
+
+#[pymodule]
+fn _data(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(rgb, m)?)?;
+    m.add_function(wrap_pyfunction!(labels8, m)?)?;
+    m.add_function(wrap_pyfunction!(labels16, m)?)?;
+    m.add_class::<Column>()
+}
