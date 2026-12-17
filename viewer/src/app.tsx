@@ -6,7 +6,6 @@ import {
   LensViewer,
   Search,
   fmt,
-  matches,
   scope,
   size,
   str,
@@ -32,7 +31,7 @@ type Entry = {
   size?: number;
   format?: string;
 };
-type Listing = { entries: Entry[]; recent?: string[] };
+type Listing = { entries: Entry[]; recent?: string[]; more?: boolean };
 
 const endpoint = (name: string) =>
   location.pathname.replace(/\/?$/, '/') + name;
@@ -73,6 +72,7 @@ function App({ start }: { start: Start }) {
   const [open, browse] = useState(false),
     [folder, setFolder] = useState(''),
     [listing, setListing] = useState<Listing>({ entries: [] }),
+    [folderPage, setFolderPage] = useState(0),
     [q, setQ] = useState('');
   const [selected, select] = useState<Entry>(),
     [pending, wait] = useState(false),
@@ -91,9 +91,9 @@ function App({ start }: { start: Start }) {
     const cancel = new AbortController();
     setListing({ entries: [] });
     select(undefined);
-    setQ('');
     api<Listing>(
-      'browse?path=' + encodeURIComponent(folder),
+      'browse?' +
+        new URLSearchParams({ path: folder, q, page: String(folderPage) }),
       undefined,
       cancel.signal,
     )
@@ -102,7 +102,12 @@ function App({ start }: { start: Start }) {
         if (!cancel.signal.aborted) tell(String(e));
       });
     return () => cancel.abort();
-  }, [open, folder, local, reports.length]);
+  }, [open, folder, local, reports.length, folderPage, q]);
+  function goToFolder(path: string) {
+    setQ('');
+    setFolderPage(0);
+    setFolder(path);
+  }
   async function run(task: () => Promise<void>) {
     wait(true);
     tell('');
@@ -125,11 +130,13 @@ function App({ start }: { start: Start }) {
       const data = await api<Start>('open', { path });
       setReports(data.reports.map(validateReport));
       activate(data.reports.length - 1);
+      setQ('');
+      setFolderPage(0);
       browse(false);
     });
   }
   const compareMode = reports[other]?.kind === report?.kind ? 'diff' : 'check';
-  const entries = listing.entries.filter((e) => matches(e.name, q));
+  const entries = listing.entries;
   return (
     <div
       className="lens-viewer lv-app"
@@ -352,12 +359,19 @@ function App({ start }: { start: Start }) {
               <button onClick={() => browse(false)}>×</button>
             </div>
             {notice && <p>{notice}</p>}
-            <Search value={q} change={setQ} placeholder="Filter this folder" />
-            <div className="lv-review">
+            <Search
+              value={q}
+              change={(term) => {
+                setFolderPage(0);
+                setQ(term);
+              }}
+              placeholder="Filter this folder"
+            />
+            <div key={folder + folderPage + q} className="lv-review">
               {folder && (
                 <button
                   onClick={() =>
-                    setFolder(folder.split('/').slice(0, -1).join('/'))
+                    goToFolder(folder.split('/').slice(0, -1).join('/'))
                   }
                 >
                   ‹ Up
@@ -369,7 +383,7 @@ function App({ start }: { start: Start }) {
                     aria-pressed={e.path === selected?.path}
                     onClick={() => select(e)}
                     onDoubleClick={() =>
-                      e.directory ? setFolder(e.path) : load(e.path)
+                      e.directory ? goToFolder(e.path) : load(e.path)
                     }
                   >
                     <code>{e.name}</code>
@@ -379,7 +393,7 @@ function App({ start }: { start: Start }) {
                   {e.directory && (
                     <button
                       aria-label={'Browse ' + e.name}
-                      onClick={() => setFolder(e.path)}
+                      onClick={() => goToFolder(e.path)}
                     >
                       ›
                     </button>
@@ -387,6 +401,23 @@ function App({ start }: { start: Start }) {
                 </div>
               ))}
             </div>
+            {(folderPage > 0 || listing.more) && (
+              <div className="lv-tools">
+                <button
+                  disabled={!folderPage}
+                  onClick={() => setFolderPage(folderPage - 1)}
+                >
+                  Previous
+                </button>
+                <span>Page {folderPage + 1}</span>
+                <button
+                  disabled={!listing.more}
+                  onClick={() => setFolderPage(folderPage + 1)}
+                >
+                  Next
+                </button>
+              </div>
+            )}
             <div className="lv-tools">
               <span />
               <button onClick={() => browse(false)}>Cancel</button>

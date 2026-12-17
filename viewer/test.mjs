@@ -80,6 +80,11 @@ try {
         : '＋ Open file or folder',
     ).click();
     const dialog = page.getByRole('dialog');
+    if (path === 'tiny.parquet') {
+      await dialog.getByPlaceholder('Filter this folder').fill('TINY.PARQUET');
+      await dialog.locator('code').getByText('tiny.parquet', { exact: true }).waitFor();
+      assert.equal(await dialog.locator('code').count(), 1);
+    }
     await dialog
       .locator('code')
       .getByText(path, { exact: true })

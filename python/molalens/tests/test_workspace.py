@@ -116,3 +116,30 @@ def test_workspace_confirms_without_changing_inference(tmp_path):
     path.write_text("id,other\n1,new\n")
     changed = Workspace([ws.saved], None, tmp_path / ".index3")
     assert changed.reports[0]["spec"]["confirmed"] == {}
+
+
+def test_folder_edits_clear_confirmation(tmp_path):
+    folder = tmp_path / "train"
+    folder.mkdir()
+    path = source(folder)
+    ws = Workspace([folder], tmp_path, tmp_path / ".index")
+    ws.post("confirm", {"active": 0, "values": {"label": "name"}})
+    ws.save({})
+    assert Workspace([ws.saved], None, tmp_path / ".reopen").reports[0]["spec"][
+        "confirmed"
+    ] == {"label": "name"}
+    path.write_text(path.read_text().replace("1,", "2,"))
+    reopened = Workspace([ws.saved], None, tmp_path / ".changed")
+    assert not reopened.reports[0]["spec"]["confirmed"]
+    assert "Source changed" in reopened.reports[0]["warnings"][0]
+
+
+def test_browse_more_than_500_entries(tmp_path):
+    for i in range(510):
+        (tmp_path / f"part-{i:03}.csv").touch()
+    ws = Workspace([], tmp_path, tmp_path / ".index")
+    assert len(ws.browse("")["entries"]) == 50
+    assert ws.browse("")["more"]
+    last = ws.browse("", page=10)
+    assert len(last["entries"]) == 10 and not last["more"]
+    assert ws.browse("", q="PART-509")["entries"] == last["entries"][-1:]

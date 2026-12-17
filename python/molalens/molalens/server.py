@@ -1,5 +1,6 @@
 """Serve a scoped local workspace on loopback."""
 
+import hashlib
 import json
 import os
 import secrets
@@ -23,6 +24,7 @@ from .probe import probe
 class Workspace:
     def __init__(self, sources, root, cache):
         self.cache = Path(cache)
+        self.listing = None
         self.paths = []
         self.fingerprints = []
         self.reports = []
@@ -87,6 +89,36 @@ class Workspace:
         self.fingerprints.append(self.fingerprint(path))
 
     def fingerprint(self, path):
+        if path.is_dir():
+            digest = hashlib.sha256()
+            count = 0
+            for root, dirs, names in os.walk(path):
+                dirs[:] = sorted(
+                    d
+                    for d in dirs
+                    if not d.startswith(".") and not (Path(root) / d).is_symlink()
+                )
+                for name in sorted(names):
+                    file = Path(root) / name
+                    if (
+                        name.startswith(".")
+                        or file == self.saved
+                        or file.is_symlink()
+                        or not file.is_file()
+                    ):
+                        continue
+                    count += 1
+                    if count > 100000:
+                        raise ValueError("Workspace fingerprint exceeds 100,000 files")
+                    stat = file.stat()
+                    key = [
+                        file.relative_to(path).as_posix(),
+                        stat.st_size,
+                        stat.st_mtime_ns,
+                        stat.st_ctime_ns,
+                    ]
+                    digest.update(json.dumps(key).encode())
+            return ["directory", count, digest.hexdigest()]
         stat = path.stat()
         return [
             stat.st_size,
@@ -127,14 +159,31 @@ class Workspace:
         self.loaded = True
         return {"workspace": self.saved.name}
 
-    def browse(self, path):
+    def browse(self, path, q="", page=0):
+        if not 0 <= page <= 2000 or len(q) > 512:
+            raise ValueError("Invalid folder query")
+        directory = self.resolve(path)
+        key = directory, directory.stat().st_mtime_ns
+        listing = self.listing
+        if not listing or listing[0] != key:
+            with os.scandir(directory) as children:
+                ordered = sorted(
+                    (not child.is_dir(follow_symlinks=False), child.name)
+                    for child in islice(children, 100001)
+                )
+            if len(ordered) > 100000:
+                raise ValueError("Choose a folder with at most 100,000 entries")
+            listing = self.listing = (
+                key,
+                [name for _, name in ordered if not name.startswith(".")],
+            )
+        needle = q.casefold()
+        names = [name for name in listing[1] if needle in name.casefold()]
         entries = []
-        for p in islice(self.resolve(path).iterdir(), 500):
-            if (
-                p.name.startswith(".")
-                or p.is_symlink()
-                or not (p.is_dir() or p.is_file())
-            ):
+        start = page * 50
+        for name in names[start : start + 50]:
+            p = directory / name
+            if p.is_symlink() or not (p.is_dir() or p.is_file()):
                 continue
             item = {
                 "name": p.name,
@@ -164,6 +213,7 @@ class Workspace:
         return {
             "entries": sorted(entries, key=lambda r: (not r["directory"], r["name"])),
             "recent": recent,
+            "more": start + 50 < len(names),
         }
 
     def index(self, value):
@@ -270,7 +320,13 @@ def application(workspace, port=0):
                     )
                     return self.send(html.encode(), mime="text/html; charset=utf-8")
                 if op == "browse":
-                    return self.send(workspace.browse(path))
+                    return self.send(
+                        workspace.browse(
+                            path,
+                            query.get("q", [""])[0],
+                            int(query.get("page", ["0"])[0]),
+                        )
+                    )
                 if op == "image":
                     active = workspace.index(int(query["active"][0]))
                     if "image" not in workspace.reports[active]["modalities"]:
