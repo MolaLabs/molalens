@@ -144,7 +144,7 @@
   margin-right: 0;
 }
 .lens-viewer .lv-tools input:first-child {
-  flex: 1;
+  flex: 1 1 170px;
 }
 .lens-viewer .lv-tools small {
   font-weight: 400;
@@ -622,5 +622,40 @@
   }
   .lv-app main {
     padding: 14px;
+  }
+}
+.lens-viewer .lv-leak > * {
+  min-width: 0;
+}
+.lens-viewer .lv-leak .lv-path {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  gap: 0;
+}
+.lens-viewer .lv-leak .lv-path code {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.lens-viewer .lv-leak .lv-duo > div > .lv-tools {
+  min-height: 32px;
+}
+.lens-viewer .lv-duo .lv-card {
+  padding: 10px;
+  margin: 8px 0;
+}
+.lens-viewer .lv-leak .lv-tools code {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+@container (max-width:850px) {
+  .lens-viewer .lv-leak .lv-window {
+    max-height: 150px;
+  }
+  .lens-viewer .lv-compact code {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
   }
 }

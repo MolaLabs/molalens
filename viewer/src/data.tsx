@@ -25,21 +25,108 @@ import {
 import { StreamMatches } from './stream';
 import { Images, SampleInspector } from './images';
 
-export function Columns({ report: r, state, update }: PanelProps) {
-  const [q, setQ] = useState(''),
-    [role, setRole] = useState(''),
-    [type, setType] = useState(''),
-    [order, sort] = useState('');
-  const source = list(r.stats.columns).length
-    ? list(r.stats.columns)
-    : list(r.structure.fields);
+function usePage(page: PanelProps['page'], query: Query) {
+  const [window, setWindow] = useState<Page>(),
+    [error, setError] = useState(''),
+    [busy, setBusy] = useState(false);
+  const revision = useRef<string>(undefined);
+  const request = JSON.stringify({ ...query, limit: 64 });
+  useEffect(() => {
+    if (!page) return;
+    const abort = new AbortController();
+    setBusy(true);
+    setError('');
+    setWindow(undefined);
+    const timer = setTimeout(
+      () =>
+        page(
+          { ...JSON.parse(request), revision: revision.current },
+          abort.signal,
+        )
+          .then((result) => {
+            if (abort.signal.aborted) return;
+            revision.current = result.revision;
+            setWindow(result);
+          })
+          .catch((e) => {
+            if (!abort.signal.aborted) setError(String(e));
+          })
+          .finally(() => {
+            if (!abort.signal.aborted) setBusy(false);
+          }),
+      120,
+    );
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [request, page]);
+  return { window, busy, error, request };
+}
+
+function useCatalog(
+  props: PanelProps,
+  collection: 'columns' | 'classes',
+  count: number,
+) {
+  const { report, state, update, page } = props;
+  const local = list(report.stats[collection]);
+  const view = state[collection] ?? {};
+  const indexed = !!page && count > local.length && local.length >= 256;
+  const { window, busy, error } = usePage(indexed ? page : undefined, {
+    collection,
+    cursor: view.cursor,
+    q: view.search,
+    sort: 'name',
+    descending: view.order === 'Name Z–A',
+  });
+  const go = (cursor?: string) =>
+    update({ [collection]: { ...view, cursor, scroll: 0 } });
+  const pager =
+    indexed &&
+    (busy || error ? (
+      <p>{error || 'Loading…'}</p>
+    ) : (
+      window && (
+        <Pager
+          description={
+            fmt(window.items.length) +
+            ' in this window · ' +
+            fmt(window.count) +
+            ' indexed ' +
+            collection
+          }
+          prev={!!window.previous && (() => go(window.previous))}
+          next={!!window.next && (() => go(window.next))}
+        />
+      )
+    ));
+  return { source: indexed ? (window?.items ?? []) : local, pager, indexed };
+}
+
+export function Columns(props: PanelProps) {
+  const { report: r, state, update } = props;
+  const fields = list(r.structure.fields);
+  const catalog = useCatalog(props, 'columns', fields.length);
+  const {
+    search: q = '',
+    role = '',
+    type = '',
+    order = '',
+    scroll = 0,
+  } = state.columns ?? {};
+  function change(patch: Partial<NonNullable<PanelProps['state']['columns']>>) {
+    update({ columns: { ...state.columns, scroll: 0, ...patch } });
+  }
+  const source =
+    catalog.indexed || catalog.source.length ? catalog.source : fields;
   const rows = source.filter(
     (c) =>
-      matches(str(c.name), q) &&
+      (catalog.indexed || matches(str(c.name), q)) &&
       (!role || c.role === role) &&
       (!type || c.type === type),
   );
-  if (order)
+  if (order && !catalog.indexed)
     rows.sort((a, b) =>
       order === 'Most missing'
         ? num(b.missing) - num(a.missing)
@@ -54,27 +141,38 @@ export function Columns({ report: r, state, update }: PanelProps) {
         <b>
           {rows.length} columns <small>{scope(r)}</small>
         </b>
-        <Search value={q} change={setQ} placeholder="Find a column" />
-        <Choose
-          value={role}
-          change={setRole}
-          items={unique(source.map((c) => str(c.role)))}
-          label="All roles"
+        <Search
+          value={q}
+          change={(search) => change({ search, cursor: undefined })}
+          placeholder="Find a column"
         />
-        <Choose
-          value={type}
-          change={setType}
-          items={unique(source.map((c) => str(c.type)))}
-          label="All types"
-        />
+        {!catalog.indexed && (
+          <>
+            <Choose
+              value={role}
+              change={(role) => change({ role })}
+              items={unique(source.map((c) => str(c.role)))}
+              label="All roles"
+            />
+            <Choose
+              value={type}
+              change={(type) => change({ type })}
+              items={unique(source.map((c) => str(c.type)))}
+              label="All types"
+            />
+          </>
+        )}
         <Choose
           value={order}
-          change={sort}
-          items={['Name', 'Most missing']}
-          label="Schema order"
+          change={(order) => change({ order, cursor: undefined })}
+          items={catalog.indexed ? ['Name Z–A'] : ['Name', 'Most missing']}
+          label={catalog.indexed ? 'Name A–Z' : 'Schema order'}
         />
-        <button onClick={() => csv(rows, 'columns')}>CSV ↓</button>
+        <button disabled={!rows.length} onClick={() => csv(rows, 'columns')}>
+          {catalog.indexed ? 'Window CSV ↓' : 'CSV ↓'}
+        </button>
       </div>
+      {catalog.pager}
       <div className="lv-pair">
         <div className="lv-card lv-list">
           <div className="lv-row lv-column">
@@ -85,6 +183,8 @@ export function Columns({ report: r, state, update }: PanelProps) {
             <b>Empty</b>
           </div>
           <WindowList
+            scroll={scroll}
+            onScroll={(scroll) => change({ scroll })}
             height={44}
             count={rows.length}
             render={(i) => {
@@ -152,10 +252,30 @@ export function Columns({ report: r, state, update }: PanelProps) {
     </>
   );
 }
-export function Classes({ report: r, state, update }: PanelProps) {
-  const [q, setQ] = useState('');
-  const rows = list(r.stats.classes).filter((c) => matches(str(c.name), q));
-  const splits = unique(rows.flatMap((r) => Object.keys(obj(r.splits))));
+export function Classes(props: PanelProps) {
+  const { report: r, state, update } = props;
+  const catalog = useCatalog(
+    props,
+    'classes',
+    num(obj(r.spec.measured).class_count),
+  );
+  const { search: q = '', order = '', scroll = 0 } = state.classes ?? {};
+  const source = catalog.source;
+  const rows = source.filter((c) => catalog.indexed || matches(str(c.name), q));
+  const splits = unique(source.flatMap((r) => Object.keys(obj(r.splits))));
+  if (order && !catalog.indexed)
+    rows.sort((a, b) => {
+      const key =
+        order === 'Most images'
+          ? 'images'
+          : order === 'Most instances'
+            ? 'instances'
+            : '';
+      return (
+        (key ? num(b[key]) - num(a[key]) : 0) ||
+        str(a.name).localeCompare(str(b.name))
+      );
+    });
   const current = rows.find((r) => r.name === state.field) || rows[0];
   const template = {
     gridTemplateColumns:
@@ -174,9 +294,26 @@ export function Classes({ report: r, state, update }: PanelProps) {
       <div className="lv-tools">
         <b>{rows.length} classes</b>
         <small>Unique images per class</small>
-        <Search placeholder="Find a class" value={q} change={setQ} />
-        <button onClick={() => csv(rows, 'classes')}>CSV ↓</button>
+        <Search
+          placeholder="Find a class"
+          value={q}
+          change={(search) => update({ classes: { search, order } })}
+        />
+        <Choose
+          label={catalog.indexed ? 'Name A–Z' : 'Report order'}
+          items={
+            catalog.indexed
+              ? ['Name Z–A']
+              : ['Name', 'Most images', 'Most instances']
+          }
+          value={order}
+          change={(order) => update({ classes: { search: q, order } })}
+        />
+        <button disabled={!rows.length} onClick={() => csv(rows, 'classes')}>
+          {catalog.indexed ? 'Window CSV ↓' : 'CSV ↓'}
+        </button>
       </div>
+      {catalog.pager}
       <div className="lv-pair">
         <div className="lv-card lv-list">
           <div className="lv-row" style={template}>
@@ -186,6 +323,10 @@ export function Classes({ report: r, state, update }: PanelProps) {
           </div>
           <WindowList
             count={rows.length}
+            scroll={scroll}
+            onScroll={(scroll) =>
+              update({ classes: { ...state.classes, scroll } })
+            }
             render={(i) => {
               const row = rows[i],
                 counts = obj(row.splits);
@@ -270,6 +411,16 @@ function embedded(rows: Data[], query: Query) {
     sort,
     descending,
   } = query;
+  const seen = new Map<string, string>();
+  const leaking = new Set<string>();
+  if (issue === 'split leakage')
+    for (const row of rows) {
+      const hash = str(row.hash),
+        split = str(row.split);
+      if (!hash || !split) continue;
+      if (seen.has(hash) && seen.get(hash) !== split) leaking.add(hash);
+      else seen.set(hash, split);
+    }
   const items = rows.filter((r) => {
     if (
       q &&
@@ -279,7 +430,9 @@ function embedded(rows: Data[], query: Query) {
     if (
       (split && r.split !== split) ||
       (label && !strings(r.labels).includes(label)) ||
-      (issue && !strings(r.issues).includes(issue)) ||
+      (issue &&
+        !strings(r.issues).includes(issue) &&
+        !leaking.has(str(r.hash))) ||
       (path_filter && r.path !== path_filter)
     )
       return false;
@@ -295,14 +448,14 @@ function embedded(rows: Data[], query: Query) {
     }
     return true;
   });
-  if (sort)
-    items.sort((a, b) => {
-      const d =
-        sort === 'length'
-          ? num(a.length) - num(b.length)
-          : str(a[sort]).localeCompare(str(b[sort]));
-      return (descending ? -1 : 1) * (d || str(a.id).localeCompare(str(b.id)));
-    });
+  const field = sort || 'id';
+  items.sort((a, b) => {
+    const d =
+      field === 'length'
+        ? num(a.length) - num(b.length)
+        : str(a[field]).localeCompare(str(b[field]));
+    return (descending ? -1 : 1) * (d || str(a.id).localeCompare(str(b.id)));
+  });
   return { items, count: items.length };
 }
 
@@ -352,6 +505,8 @@ function Conversations({
           </div>
           <WindowList
             count={rows.length}
+            scroll={props.state.scroll ?? 0}
+            onScroll={(scroll) => props.update({ scroll })}
             render={(i) => {
               const item = rows[i],
                 turns = list(item.turns);
@@ -405,8 +560,11 @@ function Table({
   select: (r: Data) => void;
   props: PanelProps;
 }) {
-  const [q, setQ] = useState(''),
-    [start, setStart] = useState(0);
+  const { search: q = '', start = 0 } = props.state.rowFields ?? {};
+  const setStart = (start: number) =>
+    props.update({ rowFields: { start, search: q } });
+  const setQ = (search: string) =>
+    props.update({ rowFields: { start, search } });
   const fields = unique([
     ...list(props.report.structure.fields).map((c) => str(c.name)),
     ...rows.flatMap((r) => Object.keys(obj(r.values))),
@@ -490,57 +648,35 @@ function Table({
 
 export function DatasetView(props: PanelProps) {
   const { report: r, state, update, page } = props;
-  const query = state.query ?? {};
-  const [window, setWindow] = useState<Page>(),
-    [error, setError] = useState(''),
-    [busy, setBusy] = useState(false);
-  const revision = useRef<string>(undefined);
-  const request = JSON.stringify({ ...query, limit: 64 });
-  useEffect(() => {
-    if (!page) return;
-    const abort = new AbortController();
-    setBusy(true);
-    setError('');
-    setWindow(undefined);
-    const timer = setTimeout(
-      () =>
-        page(
-          { ...JSON.parse(request), revision: revision.current },
-          abort.signal,
-        )
-          .then((result) => {
-            if (abort.signal.aborted) return;
-            revision.current = result.revision;
-            setWindow(result);
-          })
-          .catch((e) => {
-            if (!abort.signal.aborted) setError(String(e));
-          })
-          .finally(() => {
-            if (!abort.signal.aborted) setBusy(false);
-          }),
-      120,
-    );
-    return () => {
-      clearTimeout(timer);
-      abort.abort();
-    };
-  }, [request, page]);
+  const leak = state.leakage;
+  const query = leak
+    ? { ...leak.query, issue: 'split leakage' }
+    : (state.query ?? {});
+  const selected = useRef(state.selection);
+  const { window, busy, error, request } = usePage(page, {
+    ...query,
+    selected: leak ? undefined : selected.current,
+  });
   const { items: rows, count } = page
     ? (window ?? { items: [], count: 0 })
     : embedded(r.previews, query);
-  const row = rows.find((i) => i.id === state.selection) ?? rows[0];
+  const pinned =
+    window?.selected?.id === state.selection &&
+    !rows.some((r) => r.id === state.selection)
+      ? window?.selected
+      : undefined;
+  const row = rows.find((i) => i.id === state.selection) ?? pinned ?? rows[0];
   const select = (item: Data) => update({ selection: str(item.id) });
-  const filter = (patch: Query) =>
-    update({
-      query: { ...query, cursor: undefined, ...patch },
-      scroll: 0,
-      selection: undefined,
-    });
+  const filter = (patch: Query) => {
+    const next = { ...query, cursor: undefined, ...patch };
+    if (leak) update({ leakage: { query: next } });
+    else update({ query: next, scroll: 0, selection: undefined });
+  };
   const images = r.modalities.includes('image'),
     text = r.modalities.includes('text');
   const all = [...r.previews, ...rows];
   const labels = unique([
+    query.label ?? '',
     ...list(r.stats.classes).map((c) => str(c.name)),
     ...all.flatMap((i) => strings(i.labels)),
   ]);
@@ -580,7 +716,7 @@ export function DatasetView(props: PanelProps) {
           label="All classes"
           change={(v) => filter({ label: v || undefined })}
         />
-        {!!issues.length && (
+        {!leak && !!issues.length && (
           <select
             aria-label="Issues"
             value={query.issue ?? ''}
@@ -606,33 +742,58 @@ export function DatasetView(props: PanelProps) {
         >
           {query.descending ? '↓' : '↑'}
         </button>
-        <button
-          disabled={!rows.length}
-          onClick={() =>
-            csv(
-              rows.map(({ path, id, split, values, text, turns }) => ({
-                path,
-                id,
-                split,
-                ...obj(values),
-                text,
-                turns,
-              })),
-              'matches',
-            )
-          }
-        >
-          {page ? 'Window' : 'Matching'} CSV ↓
-        </button>
-        {page && window?.revision && count > 0 && (
-          <StreamMatches
-            key={request}
-            page={page}
-            query={query}
-            revision={window.revision}
-            count={count}
-          />
+        {!leak && (
+          <button
+            disabled={!rows.length}
+            onClick={() =>
+              csv(
+                rows.map(({ path, id, split, values, text, turns }) => ({
+                  path,
+                  id,
+                  split,
+                  ...obj(values),
+                  text,
+                  turns,
+                })),
+                'matches',
+              )
+            }
+          >
+            {page ? 'Window' : 'Matching'} CSV ↓
+          </button>
         )}
+        {leak && rows.length > 0 && (
+          <button
+            onClick={() =>
+              csv(
+                rows.map(({ path, locator, split, hash }) => ({
+                  path,
+                  locator,
+                  split,
+                  hash,
+                })),
+                'leakage',
+              )
+            }
+          >
+            {rows.length === count
+              ? 'Export affected paths ↓'
+              : 'Window paths ↓'}
+          </button>
+        )}
+        {page &&
+          window?.revision &&
+          count > 0 &&
+          (!leak || count > rows.length) && (
+            <StreamMatches
+              key={request}
+              page={page}
+              query={query}
+              revision={window.revision}
+              pathsOnly={!!leak}
+              count={count}
+            />
+          )}
       </div>
       <div className="lv-tools">
         <span>
@@ -640,11 +801,19 @@ export function DatasetView(props: PanelProps) {
             ? 'Loading…'
             : error ||
               fmt(count) +
-                ' matches · ' +
-                (page ? 'indexed records' : 'embedded sample') +
-                ' · ' +
-                scope(r)}
+                (count === 1 ? ' match · ' : ' matches · ') +
+                (page
+                  ? 'indexed records · ' +
+                    scope(r, query.column ? undefined : window?.coverage)
+                  : 'embedded sample · ' +
+                    fmt(r.previews.length) +
+                    ' available')}
         </span>
+        {pinned && (
+          <button onClick={() => filter({ q: str(pinned.id) })}>
+            Show selected record outside this window
+          </button>
+        )}
         {query.column && (
           <button
             onClick={() =>
@@ -668,7 +837,13 @@ export function DatasetView(props: PanelProps) {
         {props.onRefresh && <button onClick={props.onRefresh}>Refresh</button>}
       </div>
       {images ? (
-        <Images {...props} rows={rows} row={row} />
+        <Images
+          {...props}
+          rows={rows}
+          row={row}
+          revision={window?.revision}
+          loading={busy}
+        />
       ) : text ? (
         <Conversations rows={rows} row={row} select={select} props={props} />
       ) : (

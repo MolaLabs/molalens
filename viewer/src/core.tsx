@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Report } from './schema';
 
 export type Data = Record<string, unknown>;
 export type Query = {
+  collection?: 'examples' | 'columns' | 'classes';
   revision?: string;
   q?: string;
   label?: string;
   split?: string;
   path_filter?: string;
   issue?: string;
+  hash?: string;
   sort?: string;
   descending?: boolean;
   cursor?: string;
@@ -35,6 +37,29 @@ export type ViewerState = {
   field?: string;
   query?: Query;
   focus?: boolean;
+  zoom?: number;
+  leakage?: {
+    query: Query;
+    hash?: string;
+    left?: string;
+    right?: string;
+    scroll?: number;
+  };
+  columns?: {
+    cursor?: string;
+    search?: string;
+    role?: string;
+    type?: string;
+    order?: string;
+    scroll?: number;
+  };
+  classes?: {
+    cursor?: string;
+    search?: string;
+    order?: string;
+    scroll?: number;
+  };
+  rowFields?: { search?: string; start?: number };
   density?: number;
   overlays?: Layers;
   scroll?: number;
@@ -56,6 +81,7 @@ export type ViewerProps = {
   onFile?: (path: string, locator?: Data) => void;
   onConfirm?: (spec: Data) => void;
   page?: (query: Query, signal: AbortSignal) => Promise<Page>;
+  thumbnail?: (path: string, signal: AbortSignal) => string | Promise<Blob>;
   fullImage?: (path: string, signal: AbortSignal) => string | Promise<Blob>;
   hideExport?: boolean;
   offline?: boolean;
@@ -98,8 +124,8 @@ export function size(v: unknown) {
     ['B', 'KB', 'MB', 'GB', 'TB'][i]
   );
 }
-export function scope(r: Report) {
-  const sample = obj(r.coverage.sample),
+export function scope(r: Report, coverage?: Data) {
+  const sample = coverage ?? obj(r.coverage.sample),
     c = Object.keys(sample).length ? sample : r.coverage;
   return [
     c.processed != null
@@ -222,7 +248,7 @@ export function Choose({
   value?: string;
   change: (v: string) => void;
 }) {
-  return items.length > 1 || value ? (
+  return items.length > 0 || value ? (
     <select
       aria-label={label}
       value={value ?? ''}
@@ -280,7 +306,7 @@ export function WindowList({
   columns = 1,
   height = 42,
   render,
-  scroll = 0,
+  scroll,
   onScroll,
 }: {
   count: number;
@@ -291,18 +317,23 @@ export function WindowList({
   onScroll?: (top: number) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [top, setTop] = useState(scroll);
+  const [top, setTop] = useState(scroll ?? 0);
   const lines = Math.ceil(count / columns),
     start = Math.max(0, Math.min(lines - 1, Math.floor(top / height) - 2)),
     end = Math.min(lines, start + Math.ceil(640 / height) + 4);
-  useEffect(() => {
-    if (ref.current) ref.current.scrollTop = scroll;
-  }, [scroll]);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || !count) return;
+    if (scroll != null && Math.abs(node.scrollTop - scroll) >= 1)
+      node.scrollTop = scroll;
+    setTop(node.scrollTop);
+  }, [scroll, count, columns, height]);
   return (
     <div
       className="lv-window"
       ref={ref}
       onScroll={(e) => {
+        if (!count) return;
         setTop(e.currentTarget.scrollTop);
         onScroll?.(e.currentTarget.scrollTop);
       }}

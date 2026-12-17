@@ -143,3 +143,37 @@ def test_browse_more_than_500_entries(tmp_path):
     last = ws.browse("", page=10)
     assert len(last["entries"]) == 10 and not last["more"]
     assert ws.browse("", q="PART-509")["entries"] == last["entries"][-1:]
+
+
+def test_thumbnail_is_bounded_and_full_resolution_is_explicit(tmp_path):
+    import io
+
+    from PIL import Image
+
+    folder = tmp_path / "frames"
+    (folder / "test").mkdir(parents=True)
+    file = folder / "test" / "frame.png"
+    Image.new("RGB", (640, 480), "red").save(file)
+    workspace = Workspace([folder], tmp_path, tmp_path / ".index")
+    app, url = application(workspace)
+    thread = Thread(target=app.serve_forever)
+    thread.start()
+    try:
+        base = url + "image?active=0&path=test/frame.png&size="
+        for size, dimensions in [
+            ("thumb", (256, 192)),
+            ("full", (640, 480)),
+            ("thumb", (256, 192)),
+        ]:
+            with urlopen(base + size, timeout=5) as response:
+                assert response.headers["Content-Type"] == "image/webp"
+                with Image.open(io.BytesIO(response.read())) as im:
+                    assert im.size == dimensions
+        assert len(list((workspace.cache / "thumbnails").glob("*.webp"))) == 1
+        with pytest.raises(HTTPError) as err:
+            urlopen(base + "arbitrary", timeout=5)
+        assert err.value.code == 400
+    finally:
+        app.shutdown()
+        thread.join()
+        app.server_close()

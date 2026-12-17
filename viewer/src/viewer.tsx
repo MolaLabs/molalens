@@ -201,7 +201,9 @@ function Overview(props: PanelProps) {
             : {
                 Rows: r.structure.rows,
                 Columns: list(r.structure.fields).length || undefined,
-                Classes: list(r.stats.classes).length || undefined,
+                Classes:
+                  obj(r.spec.measured).class_count ??
+                  (list(r.stats.classes).length || undefined),
                 Sample: scope(r),
               },
         )
@@ -326,18 +328,27 @@ export function LensViewer(props: ViewerProps) {
       : fallback;
   function update(patch: ViewerState) {
     const next = { ...state, ...patch };
+    if (patch.query) {
+      next.leakage = undefined;
+      next.zoom = 1;
+    }
     set(next);
     props.onStateChange?.(next);
     if (patch.tab)
       props.onTabChange?.(controlled ? outer(patch.tab) : patch.tab);
   }
   const panel = { ...props, report: r, state, update };
-  const warnings = r.warnings.filter(
-    (w) =>
+  const measured = [r.coverage.sample, r.coverage.scan].some(
+    (part) => obj(part).complete === true,
+  );
+  const warnings = r.warnings.filter((w) => {
+    if (measured && w.startsWith('Partial folder inspection.')) return false;
+    return (
       active !== 'Layers' ||
       !r.structure.safe_mode ||
-      !w.startsWith('Safe mode.'),
-  );
+      !w.startsWith('Safe mode.')
+    );
+  });
   if (
     obj(r.spec.confirmed).label != null &&
     obj(r.spec.confirmed).label !== r.spec.label
@@ -376,7 +387,9 @@ export function LensViewer(props: ViewerProps) {
             obj(r.spec.confirmed).label ??
             r.spec.label ??
             obj(r.spec.inferred).label,
-          Classes: list(r.stats.classes).length || undefined,
+          Classes:
+            obj(r.spec.measured).class_count ??
+            (list(r.stats.classes).length || undefined),
         };
   const exportButton = !props.hideExport && (
     <button onClick={() => showReview(true)}>Export report</button>

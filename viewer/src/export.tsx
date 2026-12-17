@@ -37,6 +37,13 @@ export function exportReport(report: Report, state: ViewerState = {}): string {
       state: {
         ...state,
         active: 0,
+        columns: { ...state.columns, search: undefined, cursor: undefined },
+        classes: { ...state.classes, search: undefined, cursor: undefined },
+        rowFields: { ...state.rowFields, search: undefined },
+        leakage: state.leakage && {
+          ...state.leakage,
+          query: { ...state.leakage.query, cursor: undefined, q: undefined },
+        },
         query: { ...state.query, cursor: undefined, q: undefined },
       },
     },

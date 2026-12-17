@@ -6,6 +6,7 @@ type Options = {
   query: Query;
   revision: string;
   count: number;
+  pathsOnly?: boolean;
 };
 
 type SavePicker = (options: {
@@ -27,12 +28,13 @@ const fields = [
 ];
 
 export async function writeMatches(
-  { page, query, revision, count }: Options,
+  { page, query, revision, count, pathsOnly }: Options,
   file: WritableStream<string>,
   signal: AbortSignal,
   progress: (rows: number) => void,
 ) {
   const writer = file.getWriter();
+  const columns = pathsOnly ? ['path', 'locator', 'split', 'hash'] : fields;
   try {
     let written = 0;
     let cursor: string | undefined;
@@ -53,7 +55,7 @@ export async function writeMatches(
         throw Error(
           'The saved index changed or returned an incomplete page. Refresh and retry.',
         );
-      await writer.write(csvChunk(result.items, fields, written === 0));
+      await writer.write(csvChunk(result.items, columns, written === 0));
       written += result.items.length;
       progress(written);
       cursor = result.next;
@@ -85,7 +87,7 @@ export function StreamMatches(props: Options) {
     setMessage('');
     try {
       const handle = await picker.call(window, {
-        suggestedName: 'matches.csv',
+        suggestedName: props.pathsOnly ? 'leakage.csv' : 'matches.csv',
       });
       controller.signal.throwIfAborted();
       await writeMatches(
@@ -119,7 +121,7 @@ export function StreamMatches(props: Options) {
           }
           onClick={start}
         >
-          All matching CSV ↓
+          {props.pathsOnly ? 'Export affected paths ↓' : 'All matching CSV ↓'}
         </button>
       )}
       {message && <span role="status">{message}</span>}

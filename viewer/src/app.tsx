@@ -63,8 +63,22 @@ function App({ start }: { start: Start }) {
   const [reports, setReports] = useState(start.reports.map(validateReport));
   const [workspace, setWorkspace] = useState(start.workspace || 'Workspace'),
     [notice, tell] = useState('');
-  const [states, setStates] = useState<Record<number, ViewerState>>({
-    [start.state?.active ?? 0]: start.state ?? {},
+  const [states, setStates] = useState<Record<number, ViewerState>>(() => {
+    // Reopening a workspace creates a new revision. Cursors belong to the old one.
+    const state = start.state ?? {};
+    const leakage = state.leakage;
+    return {
+      [state.active ?? 0]: {
+        ...state,
+        query: { ...state.query, cursor: undefined },
+        columns: { ...state.columns, cursor: undefined },
+        classes: { ...state.classes, cursor: undefined },
+        leakage: leakage && {
+          ...leakage,
+          query: { ...leakage.query, cursor: undefined },
+        },
+      },
+    };
   });
   const [active, pick] = useState(
     Math.max(0, Math.min(start.state?.active ?? 0, reports.length - 1)),
@@ -84,6 +98,16 @@ function App({ start }: { start: Start }) {
   const page = useCallback(
     (query: Query, signal: AbortSignal) =>
       api<Page>('page', { active, collection: 'examples', ...query }, signal),
+    [active],
+  );
+  const thumbnail = useCallback(
+    (path: string) =>
+      endpoint(
+        'image?active=' +
+          active +
+          '&size=thumb&path=' +
+          encodeURIComponent(path),
+      ),
     [active],
   );
   useEffect(() => {
@@ -285,6 +309,7 @@ function App({ start }: { start: Start }) {
                 }
                 onStateChange={(s) => setStates({ ...states, [active]: s })}
                 page={local && report.sidecars.length ? page : undefined}
+                thumbnail={local ? thumbnail : undefined}
                 fullImage={
                   local
                     ? (path) =>

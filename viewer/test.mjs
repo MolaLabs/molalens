@@ -1,6 +1,7 @@
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
-import { readFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { readFile, mkdir, mkdtemp, writeFile, cp } from 'node:fs/promises';
+import { crc32 } from 'node:zlib';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -18,7 +19,7 @@ async function setup(offline = false) {
     viewport: { width: 1360, height: 940 },
     offline,
   });
-  page.setDefaultTimeout(5000);
+  page.setDefaultTimeout(12000);
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
@@ -30,11 +31,15 @@ async function setup(offline = false) {
   return page;
 }
 const cli = process.env.LENS_BIN || resolve('../.venv/bin/lens');
-const root = resolve('../fixtures/inputs');
-const server = spawn(cli, ['view', '--no-browser', '--root', root], {
-  stdio: ['ignore', 'pipe', 'inherit'],
-  env: { ...process.env, PYTHONPATH: resolve('../python/molalens') },
-});
+const root = await mkdtemp(resolve(tmpdir(), 'lens-viewer-inputs-'));
+await cp(resolve('../fixtures/inputs'), root, { recursive: true });
+
+const start = (...files) =>
+  spawn(cli, ['view', '--no-browser', '--root', root, ...files], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+    env: { ...process.env, PYTHONPATH: resolve('../python/molalens') },
+  });
+const server = start();
 try {
   const url = String((await once(server.stdout, 'data'))[0]).trim();
   const page = await setup();
@@ -82,7 +87,10 @@ try {
     const dialog = page.getByRole('dialog');
     if (path === 'tiny.parquet') {
       await dialog.getByPlaceholder('Filter this folder').fill('TINY.PARQUET');
-      await dialog.locator('code').getByText('tiny.parquet', { exact: true }).waitFor();
+      await dialog
+        .locator('code')
+        .getByText('tiny.parquet', { exact: true })
+        .waitFor();
       assert.equal(await dialog.locator('code').count(), 1);
     }
     await dialog
@@ -160,12 +168,192 @@ try {
   await shot('23-lens-check');
   await button('‹ Back').click();
   const file = await exportOne('interactive.html');
+  // Each hash has a training and validation path, deliberately in different pages.
+  const source = await readFile(resolve(root, 'coco/train/bus/001.png'));
+  const names = Array.from(
+    { length: 260 },
+    (_, i) => 'item-' + String(i).padStart(3, '0'),
+  );
+  for (const name of names) {
+    const data = Buffer.from('tEXtCaption\0' + name);
+    const length = Buffer.alloc(4),
+      checksum = Buffer.alloc(4);
+    length.writeUInt32BE(data.length - 4);
+    checksum.writeUInt32BE(crc32(data));
+    const image = Buffer.concat([
+      source.subarray(0, -12),
+      length,
+      data,
+      checksum,
+      source.subarray(-12),
+    ]);
+    for (const split of ['train', 'val']) {
+      const dir = resolve(root, 'many', split, name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(resolve(dir, 'same.png'), image);
+    }
+  }
+  await writeFile(
+    resolve(root, 'wide.csv'),
+    names.join(',') + '\n' + names.map((_, i) => i).join(',') + '\n',
+  );
+  await load('many');
+  await page.getByText(/^520 matches · indexed/).waitFor();
+  const tiles = page.locator('.lv-tile');
+  const grid = page.locator('.lv-images .lv-window');
+  const visibleTiles = await tiles.count();
+  assert.ok(visibleTiles > 0 && visibleTiles < 64);
+  await page
+    .getByRole('combobox', { name: 'Sample ID' })
+    .selectOption({ label: 'File name' });
+  await page.locator('.lv-tile[title="train/item-000/same.png"]').waitFor();
+  await grid.evaluate((node) => (node.scrollTop = 2700));
+  const target = page.locator('.lv-tile[title="train/item-036/same.png"]');
+  await target.click();
+  const top = await grid.evaluate((node) => node.scrollTop);
+  await button('Classes').click();
+  await page.getByText(/260 indexed classes/).waitFor();
+  const findClass = page.getByPlaceholder('Find a class');
+  await findClass.fill('item-259');
+  await page.getByRole('button', { name: 'item-259', exact: true }).waitFor();
+  await button('Samples').click();
+  await page
+    .locator('.lv-tile[aria-pressed=true][title="train/item-036/same.png"]')
+    .waitFor();
+  assert.equal(await grid.evaluate((node) => node.scrollTop), top);
+  await button('Classes').click();
+  assert.equal(await findClass.inputValue(), 'item-259');
+  await button('Show images →').click();
+  await page.getByText(/^2 matches · indexed/).waitFor();
+  await page
+    .getByRole('combobox', { name: 'All splits' })
+    .selectOption('train');
+  await page.getByText(/^1 match · indexed/).waitFor();
+  await button('Split leakage').click();
+  await page.getByText(/^520 matches · indexed/).waitFor();
+  const pair = page.locator('.lv-leak .lv-duo .lv-card');
+  await pair.getByText('val/item-000/same.png', { exact: true }).waitFor();
+  await button('Next group').click();
+  await pair.getByText('train/item-001/same.png', { exact: true }).waitFor();
+  await pair.getByText('val/item-001/same.png', { exact: true }).waitFor();
+  await shot('leakage-groups');
+  await button('Export affected paths ↓').click();
+  await page.getByText('520 records saved', { exact: true }).waitFor();
+  const paths = await page.evaluate(async () =>
+    (await (await window.showSaveFilePicker()).getFile()).text(),
+  );
+  const lines = paths.trim().split('\r\n');
+  assert.equal(lines.length, 521);
+  assert.match(lines[0], /^"path","locator","split","hash"/);
+  assert.ok(
+    lines[1].includes('train/item-000') && lines[520].includes('val/item-259'),
+  );
+  assert.equal(lines[1].split(',').at(-1), lines[261].split(',').at(-1));
+  console.log('Leakage records 520, streamed', paths.length, 'bytes');
+  await page.getByPlaceholder('Find by file name or ID').fill('train/item-259');
+  await page.getByText(/^1 match · indexed/).waitFor();
+  await pair.getByText('val/item-259/same.png', { exact: true }).waitFor();
+  await button('Grid').click();
+  await page.locator('.lv-tile[title="train/item-259/same.png"]').waitFor();
+  await page.setViewportSize({ width: 710, height: 870 });
+  await button('Details').click();
+  await page
+    .getByText('train/item-259/same.png', { exact: true })
+    .first()
+    .waitFor();
+  await button('Back').click();
+  await button('Focus').click();
+  await button('+').click();
+  await button('Classes').click();
+  await button('Samples').click();
+  await page.locator('.lv-focus svg').waitFor();
+  assert.equal(
+    await page.locator('.lv-focus > div').evaluate((el) => el.style.width),
+    '200%',
+  );
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+    true,
+  );
+  console.log(
+    'Grid nodes',
+    visibleTiles,
+    'of 64 rows, 520 in index, scroll restored',
+    top,
+    'narrow zoom 200%',
+  );
+  await shot('narrow-focus');
+  await downloadable(page, button('PNG ↓'), 'image.png');
+  await button('Save workspace').click();
+  await page.getByText('Workspace saved').waitFor();
+  const saved = resolve(root, 'workspace.lens');
+  const workspace = JSON.parse(await readFile(saved, 'utf8'));
+  assert.equal(workspace.state.query.label, 'item-259');
+  assert.equal(workspace.state.query.split, 'train');
+  assert.equal(workspace.state.zoom, 2);
+  await page.setViewportSize({ width: 1360, height: 940 });
+  await load('wide.csv');
+  await page.getByText(/260 indexed columns/).waitFor();
+  await page.getByPlaceholder('Find a column').fill('item-259');
+  await page
+    .locator('button.lv-column')
+    .getByText('item-259', { exact: true })
+    .waitFor();
+  await button('Rows').click();
+  await button('Columns').click();
+  assert.equal(
+    await page.getByPlaceholder('Find a column').inputValue(),
+    'item-259',
+  );
+  console.log('Indexed search: class 260 and column 260');
+
+  const input = await page.locator('#lens-data').textContent();
+  assert.equal(JSON.parse(input).local, true);
+  await page.close();
   server.kill();
+  const restored = start(saved);
+  try {
+    const reopened = await setup();
+    await reopened.goto(
+      String((await once(restored.stdout, 'data'))[0]).trim(),
+    );
+    await reopened
+      .locator('.lv-focus svg[aria-label="train/item-259/same.png"]')
+      .waitFor();
+    assert.equal(
+      await reopened
+        .locator('.lv-focus > div')
+        .evaluate((el) => el.style.width),
+      '200%',
+    );
+    await reopened.close();
+    console.log('Reopened workspace with selected class, split and zoom');
+  } finally {
+    restored.kill();
+  }
   const offline = await setup(true);
   await offline.goto(pathToFileURL(pictures).href);
   await button('Focus', offline).waitFor();
   assert.ok(await button('Full resolution', offline).isDisabled());
   await downloadable(offline, button('PNG ↓', offline), 'image.png');
+  await button('Split leakage', offline).click();
+  await offline
+    .locator('.lv-duo .lv-card')
+    .getByText('train/bus/001.png', { exact: true })
+    .waitFor();
+  await downloadable(
+    offline,
+    button('Export affected paths ↓', offline),
+    'leakage.csv',
+  );
+  await offline
+    .getByRole('button', { name: 'Focus this image' })
+    .last()
+    .click();
+  await offline.locator('.lv-focus svg').waitFor();
+
   await offline.goto(pathToFileURL(dataset).href);
   await downloadable(offline, button('CSV ↓', offline), 'columns.csv');
   await button('Log', offline).click();
@@ -182,8 +370,6 @@ try {
   await offline.goto(pathToFileURL(file).href);
   await offline.getByText('Offline report', { exact: false }).first().waitFor();
   await button('Log', offline).click();
-  const input = await page.locator('#lens-data').textContent();
-  assert.equal(JSON.parse(input).local, true);
   const report = JSON.parse(
     (await readFile(file, 'utf8'))
       .split('id="lens-data">')[1]

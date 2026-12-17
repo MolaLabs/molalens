@@ -4,7 +4,6 @@ import {
   Facts,
   Search,
   WindowList,
-  csv,
   fmt,
   imageUrl,
   list,
@@ -37,16 +36,58 @@ export function Overlay({
   row,
   layers = initial,
   source,
+  thumbnail,
+  onPreview,
   large = false,
 }: {
   row: Data;
   layers?: Layers;
   source?: string;
+  thumbnail?: PanelProps['thumbnail'];
+  onPreview?: (url?: string) => void;
   large?: boolean;
 }) {
   const w = num(row.width),
     h = num(row.height),
-    url = source || imageUrl(row.thumbnail);
+    path = str(row.path),
+    inline = source || imageUrl(row.thumbnail);
+  const [preview, setPreview] = useState<{ path: string; url?: string }>();
+  const load = !inline && path && w > 0 && h > 0 ? thumbnail : undefined;
+  useEffect(() => {
+    if (!load) return;
+    const controller = new AbortController();
+    let objectURL: string | undefined;
+    Promise.resolve()
+      .then<string | Blob>(() => load(path, controller.signal))
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        if (typeof result === 'string') setPreview({ path, url: result });
+        else {
+          objectURL = URL.createObjectURL(result);
+          setPreview({ path, url: objectURL });
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setPreview({ path });
+      });
+    return () => {
+      controller.abort();
+      if (objectURL) URL.revokeObjectURL(objectURL);
+    };
+  }, [load, path]);
+  const url =
+    inline || (load && preview?.path === path ? preview.url : undefined);
+  useEffect(() => {
+    if (!onPreview) return;
+    onPreview(url);
+    return () => onPreview(undefined);
+  }, [url, onPreview]);
+  if (!url && load)
+    return (
+      <div className="lv-missing">
+        {preview?.path === path ? 'Preview unavailable' : 'Loading…'}
+      </div>
+    );
   if (!url)
     return (
       <div className="lv-missing">
@@ -57,7 +98,13 @@ export function Overlay({
     return <img loading="lazy" src={url} alt={str(row.path)} />;
   return (
     <svg viewBox={'0 0 ' + w + ' ' + h} role="img" aria-label={str(row.path)}>
-      <image width={w} height={h} href={url} preserveAspectRatio="none" />
+      <image
+        width={w}
+        height={h}
+        href={url}
+        preserveAspectRatio="none"
+        onError={() => setPreview({ path })}
+      />
       {annotations(row).map((a, i) => {
         const predicted = a.model_version != null || a.score != null,
           geom = obj(a.geometry),
@@ -276,14 +323,23 @@ function download(source: string) {
   };
   image.src = source;
 }
+type Inspection = PanelProps & {
+  rows: Data[];
+  revision?: string;
+  loading?: boolean;
+};
 function Leakage({
   rows,
+  state,
+  report,
+  revision,
+  loading,
+  page,
+  thumbnail,
+  update,
   onFile,
-}: {
-  rows: Data[];
-  onFile?: PanelProps['onFile'];
-}) {
-  const [key, setKey] = useState('');
+}: Inspection) {
+  const view = state.leakage!;
   const groups = new Map<string, Data[]>();
   for (const row of rows) {
     const hash = str(row.hash);
@@ -291,69 +347,205 @@ function Leakage({
     if (!groups.has(hash)) groups.set(hash, []);
     groups.get(hash)!.push(row);
   }
-  const pairs = [...groups].filter(
-    ([, items]) => unique(items.map((r) => str(r.split))).length > 1,
+  const pairs = [...groups];
+  const index = Math.max(
+    0,
+    pairs.findIndex(([hash]) => hash === view.hash),
   );
-  const selected = pairs.find(([hash]) => hash === key) ?? pairs[0];
-  if (!selected) return <p>No complete cross-split pair in this window</p>;
-  return (
-    <>
-      <div className="lv-tools">
-        <b>{pairs.length} groups in this window</b>
+  const hash = pairs[index]?.[0];
+  const local = report.previews.filter((row) => row.hash === hash);
+  const [detail, setDetail] = useState<{
+    hash: string;
+    rows: Data[];
+    count: number;
+  }>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    setError('');
+    setDetail(undefined);
+    if (!page || !hash || !revision) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function readGroup() {
+      const query = { hash, revision, sort: 'split', limit: 64 };
+      const first = await page!(query, signal);
+      if (signal.aborted) return;
+      const found = [...first.items];
+      if (first.next) {
+        // A long block of one split can span several windows.
+        const last = await page!({ ...query, descending: true }, signal);
+        if (signal.aborted) return;
+        const seen = new Set(found.map((r) => r.id));
+        found.push(...last.items.filter((r) => !seen.has(r.id)));
+      }
+      setDetail({ hash, rows: found, count: first.count });
+    }
+    void readGroup().catch((e) => {
+      if (!signal.aborted) setError(String(e));
+    });
+    return () => controller.abort();
+  }, [page, revision, hash]);
+  const group = page
+    ? detail?.hash === hash
+      ? detail
+      : undefined
+    : { hash, rows: local, count: local.length };
+  const items = new Map((group?.rows ?? []).map((r) => [r.id, r]));
+  for (const row of pairs[index]?.[1] ?? []) items.set(row.id, row);
+  const candidates = [...items.values()].filter((r) => !!str(r.split));
+  const left =
+    items.get(view.left) ??
+    pairs[index]?.[1].find((r) => !!str(r.split)) ??
+    candidates[0];
+  const alternate = candidates.filter((r) => r.split !== left?.split);
+  const right = alternate.find((r) => r.id === view.right) ?? alternate[0];
+  function choose(i: number) {
+    if (pairs[i])
+      update({
+        leakage: {
+          ...view,
+          hash: pairs[i][0],
+          left: undefined,
+          right: undefined,
+        },
+      });
+  }
+  function preview(row: Data, side: 'left' | 'right', options: Data[]) {
+    return (
+      <div>
+        <div className="lv-tools">
+          <b>{fmt(row.split)}</b>
+          {options.length > 1 && (
+            <select
+              aria-label={side === 'left' ? 'First path' : 'Second path'}
+              value={str(row.id)}
+              onChange={(event) =>
+                update({
+                  leakage: { ...view, hash, [side]: event.target.value },
+                })
+              }
+            >
+              {options.map((r) => (
+                <option key={str(r.id)} value={str(r.id)}>
+                  {fmt(r.path)}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        <Overlay row={row} layers={state.overlays} thumbnail={thumbnail} />
+        <SampleInspector row={row} onFile={onFile} />
         <button
           onClick={() =>
-            csv(
-              pairs.flatMap(([, items]) =>
-                items.map(({ path, split, hash }) => ({ path, split, hash })),
-              ),
-              'leakage',
-            )
+            update({
+              query: { path_filter: str(row.path) },
+              selection: str(row.id),
+              scroll: 0,
+              focus: true,
+            })
           }
         >
-          Export affected paths ↓
+          Focus this image
         </button>
       </div>
-      <div className="lv-leak">
-        <div className="lv-card">
-          {pairs.map(([hash, p]) => (
-            <button
-              className="lv-tools"
-              aria-pressed={selected[0] === hash}
-              key={hash}
-              onClick={() => setKey(hash)}
-            >
-              <code>{leaf(p[0])}</code>
-              <span>{p.length} files</span>
-            </button>
-          ))}
+    );
+  }
+  if (!pairs.length)
+    return loading ? null : <p>No affected images in this scope</p>;
+  return (
+    <div className="lv-leak">
+      <div className="lv-card lv-list">
+        <div className="lv-tools lv-pad">
+          <b>
+            {fmt(pairs.length)} {pairs.length === 1 ? 'hash' : 'hashes'} in this
+            window
+          </b>
         </div>
-        <div className="lv-card">
-          <h2>Same image in two splits</h2>
-          <code>SHA-256 · {selected[0]}</code>
-          <div className="lv-duo">
-            {selected[1].map((r) => (
-              <div key={str(r.id)}>
-                <Overlay row={r} />
-                <SampleInspector row={r} onFile={onFile} />
-              </div>
-            ))}
-          </div>
-        </div>
+        <WindowList
+          count={pairs.length}
+          height={50}
+          scroll={view.scroll ?? 0}
+          onScroll={(scroll) => update({ leakage: { ...view, scroll } })}
+          render={(i) => {
+            const [digest, files] = pairs[i];
+            return (
+              <button
+                className="lv-row lv-path"
+                title={str(files[0].path)}
+                aria-pressed={i === index}
+                onClick={() => choose(i)}
+              >
+                <code>{str(files[0].path).split('/').slice(-2).join('/')}</code>
+                <small>{digest.slice(0, 12)}</small>
+              </button>
+            );
+          }}
+        />
       </div>
-    </>
+      <div className="lv-card">
+        <div className="lv-tools">
+          <h2>Same image in two splits</h2>
+          <button
+            aria-label="Previous group"
+            disabled={index === 0}
+            onClick={() => choose(index - 1)}
+          >
+            ‹
+          </button>
+          {index + 1} of {pairs.length}
+          <button
+            aria-label="Next group"
+            disabled={index + 1 >= pairs.length}
+            onClick={() => choose(index + 1)}
+          >
+            ›
+          </button>
+        </div>
+        <div className="lv-tools">
+          <code>SHA-256 · {hash}</code>
+          <button onClick={() => navigator.clipboard.writeText(hash)}>
+            Copy hash
+          </button>
+        </div>
+        {error ? (
+          <p role="alert">{error}</p>
+        ) : !group ? (
+          <p>Loading matching paths…</p>
+        ) : left && right ? (
+          <>
+            <p>
+              {fmt(group.count)} images with identical content ·{' '}
+              {page ? 'all indexed splits' : 'embedded sample'}
+              {group.count > items.size
+                ? ' · first and last windows plus current matches shown'
+                : ''}
+            </p>
+            <div className="lv-duo">
+              {preview(left, 'left', candidates)}
+              {preview(right, 'right', alternate)}
+            </div>
+            <p>
+              The same bytes appear in different splits. Remove the overlap
+              before evaluating.
+            </p>
+          </>
+        ) : (
+          <p>
+            No second split for this hash in the{' '}
+            {page ? 'index' : 'embedded sample'}.
+          </p>
+        )}
+      </div>
+    </div>
   );
 }
-export function Images({
-  rows,
-  row,
-  state,
-  update,
-  onFile,
-  fullImage,
-}: PanelProps & { rows: Data[]; row?: Data }) {
-  const [zoom, setZoom] = useState(1),
-    [full, setFull] = useState(''),
-    [leak, setLeak] = useState(false),
+
+export function Images(props: Inspection & { row?: Data }) {
+  const { rows, row, state, update, onFile, fullImage } = props;
+  const zoom = state.zoom ?? 1;
+  const leak = !!state.leakage;
+  const [preview, setPreview] = useState<string>();
+  const [full, setFull] = useState(''),
     [details, setDetails] = useState(false);
   const layers = state.overlays ?? initial;
   const focus = state.focus === true;
@@ -372,8 +564,7 @@ export function Images({
   }, [focus, leak, !!row]);
   function select(i: number) {
     if (rows[i]) {
-      update({ selection: str(rows[i].id) });
-      setZoom(1);
+      update({ selection: str(rows[i].id), zoom: 1 });
       setFull('');
     }
   }
@@ -418,38 +609,52 @@ export function Images({
   return (
     <>
       <div className="lv-tools">
-        <b>{fmt(rows.length)} images in this window</b>
-        <button aria-pressed={leak} onClick={() => setLeak(!leak)}>
+        <b>
+          {fmt(rows.length)} {rows.length === 1 ? 'image' : 'images'} in this
+          window
+        </b>
+        <button
+          aria-pressed={leak}
+          onClick={() =>
+            update({
+              leakage: leak
+                ? undefined
+                : { query: { sort: 'path' }, hash: str(row?.hash) },
+            })
+          }
+        >
           Split leakage
         </button>
-        <Choose
-          label="Density"
-          items={['Small', 'Medium', 'Large']}
-          value={['Large', 'Medium', 'Small'][density - 2]}
-          change={(v) => update({ density: { Small: 4, Large: 2 }[v] ?? 3 })}
-        />
+        {!leak && (
+          <Choose
+            label="Density"
+            items={['Small', 'Medium', 'Large']}
+            value={['Large', 'Medium', 'Small'][density - 2]}
+            change={(v) => update({ density: { Small: 4, Large: 2 }[v] ?? 3 })}
+          />
+        )}
         <button
           aria-pressed={!focus && !leak}
           onClick={() => {
-            update({ focus: false });
-            setLeak(false);
+            update({ focus: false, leakage: undefined });
           }}
         >
           Grid
         </button>
-        <button
-          aria-pressed={focus && !leak}
-          disabled={!row}
-          onClick={() => {
-            update({ focus: true });
-            setLeak(false);
-          }}
-        >
-          Focus
-        </button>
+        {!leak && (
+          <button
+            aria-pressed={focus && !leak}
+            disabled={!row}
+            onClick={() => {
+              update({ focus: true, leakage: undefined });
+            }}
+          >
+            Focus
+          </button>
+        )}
       </div>
       {leak ? (
-        <Leakage rows={rows} onFile={onFile} />
+        <Leakage {...props} />
       ) : (
         <div
           className={'lv-pair lv-images' + (details ? ' lv-detail' : '')}
@@ -509,17 +714,20 @@ export function Images({
                   </button>
                   <button
                     disabled={zoom <= 1}
-                    onClick={() => setZoom(zoom / 2)}
+                    onClick={() => update({ zoom: zoom / 2 })}
                   >
                     −
                   </button>
                   <button
                     disabled={zoom >= 8}
-                    onClick={() => setZoom(zoom * 2)}
+                    onClick={() => update({ zoom: zoom * 2 })}
                   >
                     +
                   </button>
-                  <button disabled={!src} onClick={() => src && download(src)}>
+                  <button
+                    disabled={!preview}
+                    onClick={() => preview && download(preview)}
+                  >
                     PNG ↓
                   </button>
                   <button
@@ -543,7 +751,14 @@ export function Images({
                 )}
                 <div className="lv-focus">
                   <div style={{ width: zoom * 100 + '%' }}>
-                    <Overlay row={row} layers={layers} source={src} large />
+                    <Overlay
+                      row={row}
+                      layers={layers}
+                      source={src}
+                      onPreview={setPreview}
+                      thumbnail={props.thumbnail}
+                      large
+                    />
                   </div>
                 </div>
                 <div className="lv-film">
@@ -555,7 +770,11 @@ export function Images({
                         aria-pressed={row === r}
                         onClick={() => select(rows.indexOf(r))}
                       >
-                        <Overlay row={r} layers={layers} />
+                        <Overlay
+                          row={r}
+                          layers={layers}
+                          thumbnail={props.thumbnail}
+                        />
                       </button>
                     ))}
                 </div>
@@ -573,9 +792,19 @@ export function Images({
                     title={str(rows[i].path)}
                     aria-pressed={rows[i] === row}
                     onClick={() => select(i)}
-                    onDoubleClick={() => update({ focus: true })}
+                    onDoubleClick={() =>
+                      update({
+                        selection: str(rows[i].id),
+                        focus: true,
+                        zoom: 1,
+                      })
+                    }
                   >
-                    <Overlay row={rows[i]} layers={layers} />
+                    <Overlay
+                      row={rows[i]}
+                      layers={layers}
+                      thumbnail={props.thumbnail}
+                    />
                     <span>
                       <code>{leaf(rows[i])}</code>
                       <small>{fmt(rows[i].split)}</small>

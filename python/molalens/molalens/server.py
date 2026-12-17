@@ -331,8 +331,18 @@ def application(workspace, port=0):
                     active = workspace.index(int(query["active"][0]))
                     if "image" not in workspace.reports[active]["modalities"]:
                         raise ValueError("Select an image dataset")
+                    size = query.get("size", ["full"])[0]
+                    if size not in ("thumb", "full"):
+                        raise ValueError("Choose thumb or full")
                     return self.send(
-                        thumbnail(workspace.paths[active], path, full=True),
+                        thumbnail(
+                            workspace.paths[active],
+                            path,
+                            cache=workspace.cache / "thumbnails"
+                            if size == "thumb"
+                            else None,
+                            full=size == "full",
+                        ),
                         mime="image/webp",
                     )
                 return self.send({"error": "Not found"}, 404)
