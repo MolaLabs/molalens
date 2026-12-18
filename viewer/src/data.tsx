@@ -1,3 +1,4 @@
+import { ColumnPicker, ColumnValues, RecordTable, useFields } from './records';
 import {
   Choose,
   Facts,
@@ -103,8 +104,20 @@ export function Columns(props: PanelProps) {
         : str(a.name).localeCompare(str(b.name)),
     );
   const c = rows.find((c) => c.name === state.field) ?? rows[0];
-  const sample = obj(r.coverage.sample),
-    den = num(sample.processed);
+  const showRole = new Set(source.map((row) => str(row.role))).size > 1;
+  const columns = {
+    gridTemplateColumns:
+      'minmax(114px,1.5fr) ' +
+      (showRole ? '80px ' : '') +
+      'minmax(68px,1fr) 65px 65px minmax(85px,1fr) minmax(94px,1.2fr)',
+  };
+  const range = (row: Data) => {
+    if (row.min == null || row.max == null) return '—';
+    const suffix = row.units === 'characters' ? ' chars' : '';
+    return (
+      fmt(row.min) + (row.min === row.max ? '' : ' – ' + fmt(row.max)) + suffix
+    );
+  };
   return (
     <>
       <div className="lv-tools">
@@ -145,12 +158,14 @@ export function Columns(props: PanelProps) {
       {catalog.pager}
       <div className="lv-pair">
         <div className="lv-card lv-list">
-          <div className="lv-row lv-column">
+          <div className="lv-row lv-column" style={columns}>
             <b>Column</b>
-            <b>Role</b>
+            {showRole && <b>Role</b>}
+            <b>Type</b>
+            <b className="lv-number">Distinct</b>
+            <b className="lv-number">Missing</b>
             <b>Distribution</b>
-            <b>Mean</b>
-            <b>Empty</b>
+            <b>Range</b>
           </div>
           <WindowList
             scroll={scroll}
@@ -162,13 +177,23 @@ export function Columns(props: PanelProps) {
               return (
                 <button
                   className="lv-row lv-column"
+                  style={columns}
                   aria-pressed={row === c}
                   onClick={() => update({ field: str(row.name) })}
                 >
-                  <span title={str(row.name)}>
-                    <code>{fmt(row.name)}</code> <small>{fmt(row.type)}</small>
+                  <code title={str(row.name)}>{fmt(row.name)}</code>
+                  {showRole && <span>{fmt(row.role)}</span>}
+                  <span title={fmt(row.type)}>{fmt(row.type)}</span>
+                  <span className="lv-number">{fmt(row.distinct)}</span>
+                  <span
+                    className={
+                      num(row.missing) > 0
+                        ? 'lv-number lv-missing'
+                        : 'lv-number'
+                    }
+                  >
+                    {fmt(row.missing)}
                   </span>
-                  <span>{fmt(row.role)}</span>
                   <span>
                     {list(row.histogram).length ? (
                       <Histogram
@@ -180,25 +205,11 @@ export function Columns(props: PanelProps) {
                             : undefined
                         }
                       />
-                    ) : row.distinct != null ? (
-                      fmt(row.distinct) + ' values'
                     ) : (
                       '—'
                     )}
                   </span>
-                  <span title={fmt(row.mean)}>
-                    {typeof row.mean === 'number'
-                      ? row.mean.toLocaleString('en-US', {
-                          maximumFractionDigits: 2,
-                        })
-                      : fmt(row.mean)}
-                    {row.mean != null && row.units === 'characters' && ' chars'}
-                  </span>
-                  <span>
-                    {den && row.missing != null
-                      ? fmt(+((100 * num(row.missing)) / den).toFixed(2)) + '%'
-                      : fmt(row.missing)}
-                  </span>
+                  <span title={range(row)}>{range(row)}</span>
                 </button>
               );
             }}
@@ -212,6 +223,15 @@ export function Columns(props: PanelProps) {
             <p>
               {fmt(c.type)} · {fmt(c.role)} · {scope(r)}
             </p>
+            {c.units === 'characters' && c.min != null && c.min === c.max && (
+              <p>
+                <b>
+                  {c.distinct != null ? fmt(c.distinct) + ' distinct · ' : ''}
+                  {fmt(c.min)} characters
+                </b>
+              </p>
+            )}
+            <ColumnValues props={props} column={c} />
             <Histogram
               key={str(c.name)}
               data={c.histogram}
@@ -545,155 +565,6 @@ function Conversations({
     </div>
   );
 }
-function Table({
-  rows,
-  row,
-  select,
-  props,
-}: {
-  rows: Data[];
-  row?: Data;
-  select: (r: Data) => void;
-  props: PanelProps;
-}) {
-  const { search: q = '', start = 0 } = props.state.rowFields ?? {};
-  const setStart = (start: number) =>
-    props.update({ rowFields: { start, search: q } });
-  const setQ = (search: string) =>
-    props.update({ rowFields: { start, search } });
-  const fields = unique([
-    ...list(props.report.structure.fields).map((c) => str(c.name)),
-    ...rows.flatMap((r) => Object.keys(obj(r.values))),
-  ]);
-  const missing = props.state.query?.issue === 'empty value';
-  const empty = (value: unknown) => missing && (value == null || value === '');
-  const display = (value: unknown) => (empty(value) ? 'Missing' : fmt(value));
-  const values = obj(row?.values);
-  const emptyFields = new Set(strings(obj(row?.stats).missing));
-  if (missing || strings(row?.issues).includes('empty value')) {
-    for (const [key, value] of Object.entries(values))
-      if (value == null || value === '') emptyFields.add(key);
-  }
-  const id = fields.find((k) => /^(?:.*_)?id$/i.test(k) && values[k] != null);
-  const ordered = missing
-    ? [...fields].sort((a, b) => {
-        const rank = (key: string) =>
-          key === id ? 0 : empty(values[key]) ? 1 : 2;
-        return rank(a) - rank(b);
-      })
-    : fields;
-  const view = ordered.slice(start, start + 6);
-  const style = {
-    gridTemplateColumns:
-      'repeat(' + Math.max(view.length, 1) + ',minmax(64px,1fr))',
-  };
-  return (
-    <div className="lv-pair">
-      <div>
-        <div className="lv-card lv-list">
-          {fields.length > 6 && (
-            <Pager
-              unit="columns"
-              description={
-                fmt(start + 1) +
-                '–' +
-                fmt(start + view.length) +
-                ' of ' +
-                fields.length +
-                ' columns'
-              }
-              prev={start > 0 && (() => setStart(start - 6))}
-              next={start + 6 < fields.length && (() => setStart(start + 6))}
-            />
-          )}
-          <div className="lv-row lv-field-header" style={style}>
-            {view.map((k) => (
-              <b key={k} title={k}>
-                {k.split(/(?<=[_.-])/).map((part, i) => (
-                  <span key={i}>
-                    {part}
-                    <wbr />
-                  </span>
-                ))}
-              </b>
-            ))}
-          </div>
-          <WindowList
-            count={rows.length}
-            height={38}
-            scroll={props.state.scroll}
-            onScroll={(scroll) => props.update({ scroll })}
-            render={(i) => (
-              <button
-                className="lv-row"
-                style={style}
-                aria-pressed={row === rows[i]}
-                onClick={() => select(rows[i])}
-              >
-                {view.map((k) => (
-                  <span
-                    key={k}
-                    className={
-                      empty(obj(rows[i].values)[k]) ? 'lv-missing' : undefined
-                    }
-                  >
-                    {display(obj(rows[i].values)[k])}
-                  </span>
-                ))}
-              </button>
-            )}
-          />
-        </div>
-      </div>
-      {row && (
-        <div>
-          <div className="lv-card">
-            <div className="lv-tools">
-              <div>
-                {id && (
-                  <code>
-                    {id} · {fmt(values[id])}
-                  </code>
-                )}
-                <small style={{ display: 'block' }} title={str(row.id)}>
-                  Sample ID · {str(row.id).slice(0, 12)}
-                </small>
-              </div>
-              <button
-                onClick={() =>
-                  navigator.clipboard.writeText(JSON.stringify(row.values))
-                }
-              >
-                Copy JSON
-              </button>
-            </div>
-            {emptyFields.size > 0 && (
-              <div className="lv-empty-field">
-                {emptyFields.size === 1 ? 'Empty value' : 'Empty values'} ·{' '}
-                <code>{[...emptyFields].join(', ')}</code>
-              </div>
-            )}
-            <Search value={q} change={setQ} placeholder="Find a field" />
-            <Facts
-              literal
-              emptyFields={emptyFields}
-              items={Object.fromEntries(
-                Object.entries(values)
-                  .filter(([k]) => matches(k, q))
-                  .map(([k, v]) => [
-                    k,
-                    emptyFields.has(k) ? 'Empty' : display(v),
-                  ]),
-              )}
-            />
-          </div>
-          <SampleInspector row={row} onFile={props.onFile} />
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function DatasetView(props: PanelProps) {
   const { report: r, state, update, page } = props;
   const leak = state.leakage;
@@ -714,6 +585,7 @@ export function DatasetView(props: PanelProps) {
       ? window?.selected
       : undefined;
   const row = rows.find((i) => i.id === state.selection) ?? pinned ?? rows[0];
+  const config = useFields(props, pinned ? [...rows, pinned] : rows);
   const select = (item: Data) => update({ selection: str(item.id) });
   const start = !window?.previous || recovered ? 0 : state.rowStart;
   const filter = (patch: Query, rowStart?: number) => {
@@ -725,7 +597,7 @@ export function DatasetView(props: PanelProps) {
         scroll: 0,
         selection: undefined,
         rowStart,
-        rowFields: undefined,
+        issueField: next.issue === query.issue ? state.issueField : undefined,
       });
   };
   const images = r.modalities.includes('image'),
@@ -761,6 +633,7 @@ export function DatasetView(props: PanelProps) {
           value={query.q ?? ''}
           change={(v) => filter({ q: v })}
         />
+        {!images && !text && !leak && <ColumnPicker config={config} />}
         <Choose
           value={query.split}
           items={splits}
@@ -887,6 +760,22 @@ export function DatasetView(props: PanelProps) {
             Show selected record outside this window
           </button>
         )}
+        {!leak && query.issue && (
+          <button
+            onClick={() =>
+              update({
+                query: {},
+                issueField: undefined,
+                selection: undefined,
+                scroll: 0,
+                rowStart: 0,
+              })
+            }
+          >
+            {query.issue}
+            {config.first ? ' · ' + config.first : ''} · All rows ×
+          </button>
+        )}
         {query.column && (
           <button
             onClick={() =>
@@ -920,9 +809,15 @@ export function DatasetView(props: PanelProps) {
       ) : text ? (
         <Conversations rows={rows} row={row} select={select} props={props} />
       ) : (
-        <Table rows={rows} row={row} select={select} props={props} />
+        <RecordTable
+          config={config}
+          rows={rows}
+          row={row}
+          select={select}
+          props={props}
+        />
       )}
-      {window && (
+      {window && (window.previous || window.next) && (
         <Pager
           unit={images || text ? 'samples' : 'rows'}
           description={

@@ -299,10 +299,9 @@
   text-align: left;
 }
 .lens-viewer .lv-column {
-  grid-template-columns: 2.2fr 0.85fr 1.25fr minmax(84px, 1fr) 0.7fr;
-  min-width: 520px;
+  min-width: 590px;
 }
-.lens-viewer .lv-column > :nth-last-child(-n + 2),
+.lens-viewer .lv-row > .lv-number,
 .lens-viewer .lv-layer > :nth-last-child(-n + 2) {
   text-align: right;
 }
@@ -503,7 +502,7 @@
   border-bottom: 1px solid var(--lv-edge);
 }
 .lens-viewer .lv-result > span:first-child {
-  width: 62px;
+  min-width: 68px;
 }
 .lens-viewer .lv-result > div {
   margin-right: auto;
@@ -713,5 +712,160 @@
     overflow: hidden;
     text-overflow: ellipsis;
     flex: 1;
+  }
+}
+
+.lens-viewer .lv-list:has(.lv-column) > .lv-window {
+  min-width: 590px;
+}
+.lens-viewer
+  .lv-list:has(.lv-column > :nth-child(7))
+  > :is(.lv-window, .lv-column) {
+  min-width: 680px;
+}
+.lens-viewer .lv-records .lv-window {
+  max-height: min(38vh, 380px);
+}
+.lens-viewer .lv-records .lv-field-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.lens-viewer .lv-records button.lv-row {
+  background: var(--lv-panel);
+}
+.lens-viewer .lv-records .lv-id {
+  position: sticky;
+  left: 0;
+  background: inherit;
+}
+.lens-viewer .lv-inspector .lv-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+.lens-viewer .lv-inspector .lv-fields > div {
+  display: block;
+  min-width: 0;
+}
+.lens-viewer .lv-inspector .lv-fields dd {
+  white-space: pre-wrap;
+  max-height: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.lens-viewer .lv-long {
+  grid-column: 1/-1;
+}
+.lens-viewer .lv-empty-field {
+  color: #ffd084;
+  margin-bottom: 12px;
+}
+.lens-viewer .lv-reader {
+  display: grid;
+  grid-template-columns: minmax(210px, 1fr) minmax(0, 2fr);
+  gap: 14px;
+  align-items: start;
+}
+.lens-viewer .lv-reader .lv-prompt {
+  grid-template-columns: 1fr;
+  gap: 0;
+  padding: 8px 14px;
+}
+.lens-viewer .lv-frequencies .lv-row {
+  grid-template-columns: 1fr auto;
+  height: auto;
+  padding-inline: 4px;
+}
+.lens-viewer .lv-frequencies .lv-row span {
+  color: var(--lv-blue);
+}
+.lens-viewer .lv-roles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+.lens-viewer .lv-roles input {
+  width: 100%;
+  margin-top: 4px;
+}
+.lens-viewer .lv-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.lens-viewer :is(.lv-combo, .lv-picker) {
+  position: relative;
+}
+.lens-viewer .lv-combo > input {
+  padding-right: 34px;
+}
+.lens-viewer .lv-combo > button {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  min-height: 28px;
+  padding-block: 0;
+  border: none;
+  background: transparent;
+}
+.lens-viewer .lv-combo [role="listbox"],
+.lens-viewer .lv-picker > .lv-card {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 4;
+  width: 100%;
+  border: 1px solid var(--lv-edge);
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--lv-panel);
+  box-shadow: 0 6px 16px #0005;
+}
+.lens-viewer .lv-combo [role="listbox"],
+.lens-viewer .lv-options {
+  max-height: min(260px, 35vh);
+  overflow: auto;
+}
+.lens-viewer .lv-combo [role="option"] {
+  display: block;
+  text-align: left;
+  width: 100%;
+  border: 0;
+  background: none;
+}
+.lens-viewer .lv-combo [aria-selected="true"] {
+  background: var(--lv-focus);
+}
+.lens-viewer .lv-picker {
+  margin: 0;
+}
+.lens-viewer .lv-picker > .lv-card {
+  width: 236px;
+  padding: 10px;
+}
+.lens-viewer .lv-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.lens-viewer .lv-options {
+  margin: 8px 0;
+}
+.lens-viewer .lv-result p {
+  margin: 2px 0;
+}
+@container (max-width:620px) {
+  .lens-viewer .lv-reader {
+    grid-template-columns: 1fr;
+  }
+  .lens-viewer .lv-reader .lv-window {
+    max-height: 188px;
+  }
+  .lens-viewer .lv-picker > .lv-card {
+    left: 0;
+    right: auto;
   }
 }

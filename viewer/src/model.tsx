@@ -17,6 +17,7 @@ import {
   num,
   obj,
   str,
+  strings,
   type Data,
   type PanelProps,
 } from './core';
@@ -73,14 +74,38 @@ export function Checks({
             const link = action?.(c);
             const inspectRow = num(c.count) > 0 && inspect?.(str(c.name));
             const coverage = obj(c.coverage);
+            const columns = strings(c.affected);
+            const count = num(c.count);
+            const total = num(coverage.processed);
+            const byRow =
+              c.name === 'empty value' &&
+              count > 0 &&
+              total >= count &&
+              coverage.unit === 'rows';
             return (
               <div key={i} className="lv-result">
                 <span data-status={str(c.status)}>
-                  {labels[str(c.status)] ?? fmt(c.status)}
+                  {c.unavailable === true
+                    ? 'Unavailable'
+                    : (labels[str(c.status)] ?? fmt(c.status))}
                 </span>
                 <div>
                   <b>{fmt(c.name).replace(/^./, (s) => s.toUpperCase())}</b>
-                  {c.message !== 'Not fully checked' && <p>{str(c.message)}</p>}
+                  {columns.length > 0 && (
+                    <code title={columns.join(', ')}>
+                      {' '}
+                      · {columns.slice(0, 3).join(', ')}
+                      {columns.length > 3 && ' +' + (columns.length - 3)}
+                    </code>
+                  )}
+                  {byRow ? (
+                    <p>
+                      {fmt(count)} {count === 1 ? 'row' : 'rows'} ·{' '}
+                      {fmt(Math.round((count * 1000) / total) / 10)}%
+                    </p>
+                  ) : (
+                    c.message !== 'Not fully checked' && <p>{str(c.message)}</p>
+                  )}
                   {shared &&
                     coverage.complete === false &&
                     c.status !== 'unknown' && <small>Partial coverage</small>}

@@ -72,7 +72,12 @@ export type ViewerState = {
     nonfinite?: boolean;
   };
   rowStart?: number;
-  rowFields?: { search?: string; start?: number };
+  issueField?: string;
+  rowFields?: {
+    hidden?: string[];
+    closed?: boolean;
+    mode?: 'table' | 'reader';
+  };
   density?: number;
   overlays?: Layers;
   scroll?: number;
@@ -328,6 +333,8 @@ export function Pager({
   );
 }
 export function WindowList({
+  header,
+  minWidth,
   count,
   columns = 1,
   height = 42,
@@ -335,6 +342,8 @@ export function WindowList({
   scroll,
   onScroll,
 }: {
+  header?: ReactNode;
+  minWidth?: number;
   count: number;
   columns?: number;
   height?: number;
@@ -364,9 +373,11 @@ export function WindowList({
         onScroll?.(e.currentTarget.scrollTop);
       }}
     >
+      {header}
       {count ? (
         <div
           style={{
+            minWidth,
             height: height * lines,
             paddingTop: start * height,
             display: 'grid',

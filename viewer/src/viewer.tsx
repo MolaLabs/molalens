@@ -1,3 +1,4 @@
+import { affectedColumns, RowPreview } from "./records";
 import {
   useId,
   useImperativeHandle,
@@ -57,13 +58,126 @@ export function FileInspector({
     </div>
   );
 }
+function FieldPicker({
+  name,
+  value,
+  choices,
+  onChange,
+  input,
+}: {
+  name: string;
+  value: string;
+  choices: string[];
+  onChange: (value: string) => void;
+  input?: Ref<HTMLInputElement>;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false),
+    [search, setSearch] = useState(""),
+    [cursor, setCursor] = useState(-1);
+  const items = choices
+    .filter((s) => s.toLowerCase().includes(search.toLowerCase()))
+    .slice(0, 100);
+  function choose(value: string) {
+    onChange(value);
+    setOpen(false);
+    setSearch("");
+    setCursor(-1);
+  }
+  return (
+    <div
+      className="lv-combo"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+          setOpen(false);
+          setSearch("");
+          setCursor(-1);
+        }
+      }}
+    >
+      <input
+        aria-label={name}
+        ref={input}
+        value={value}
+        role="combobox"
+        aria-controls={id}
+        aria-expanded={open}
+        aria-autocomplete="list"
+        aria-activedescendant={cursor >= 0 ? id + "-" + cursor : undefined}
+        placeholder={choices.length ? "Select column" : "Enter a column"}
+        onFocus={(e) => {
+          e.target.select();
+          setOpen(true);
+        }}
+        onClick={() => setOpen(true)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setSearch(e.target.value);
+          setCursor(-1);
+          setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(false);
+          }
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setOpen(true);
+            const next = Math.max(
+              -1,
+              Math.min(
+                items.length - 1,
+                cursor + (e.key === "ArrowDown" ? 1 : -1),
+              ),
+            );
+            setCursor(next);
+            requestAnimationFrame(() =>
+              document
+                .getElementById(id + "-" + next)
+                ?.scrollIntoView({ block: "nearest" }),
+            );
+          }
+          if (open && e.key === "Enter") {
+            e.preventDefault();
+            choose(items[cursor] ?? value);
+          }
+        }}
+      />
+      <button
+        type="button"
+        aria-label={value ? "Clear " + name : "Choose " + name}
+        onClick={() => (value ? choose("") : setOpen(!open))}
+      >
+        {value ? "×" : "⌄"}
+      </button>
+      {open && items.length > 0 && (
+        <div role="listbox" id={id}>
+          {items.map((s, i) => (
+            <button
+              type="button"
+              id={id + "-" + i}
+              key={s}
+              role="option"
+              aria-selected={cursor === i || (cursor < 0 && s === value)}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => choose(s)}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 type SplitPicker = { open: () => void };
 function Spec({
   report,
   onConfirm,
   splitPicker,
 }: PanelProps & { splitPicker?: Ref<SplitPicker> }) {
-  const optionsId = useId();
   const splitInput = useRef<HTMLInputElement>(null);
   useImperativeHandle(splitPicker, () => ({
     open: () => {
@@ -109,10 +223,102 @@ function Spec({
   );
   const editable = Object.keys(controls).length > 0;
   const hasData = Object.keys(data).length > 0;
+  if (kind === "dataset") {
+    const effective = (k: string) => str(values[k] ?? data[k]);
+    const changed = fields.some((k) => effective(k) !== str(data[k]));
+    const valid = fields.every(
+      (k) =>
+        !effective(k) ||
+        (!!effective(k).trim() &&
+          effective(k).length <= 1024 &&
+          !effective(k).includes("\0")),
+    );
+    return (
+      <section className="lv-card">
+        <div className="lv-tools">
+          <h2>Column roles</h2>
+          {onConfirm && !edit && (
+            <button
+              onClick={() => {
+                setValues({});
+                setEdit(true);
+              }}
+            >
+              Edit
+            </button>
+          )}
+        </div>
+        {edit ? (
+          <>
+            <div className="lv-roles">
+              {fields.map((k) => (
+                <div key={k}>
+                  <span>{names[k]}</span>
+                  {k === "licence" ? (
+                    <input
+                      aria-label={names[k]}
+                      placeholder="Enter licence"
+                      value={effective(k)}
+                      onChange={(e) =>
+                        setValues({ ...values, [k]: e.target.value })
+                      }
+                    />
+                  ) : (
+                    <FieldPicker
+                      input={k === "split" ? splitInput : undefined}
+                      name={names[k]}
+                      value={effective(k)}
+                      choices={columns}
+                      onChange={(v) => setValues({ ...values, [k]: v })}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="lv-actions">
+              <button
+                onClick={() => {
+                  setValues({});
+                  setEdit(false);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                className="lv-primary"
+                disabled={!valid || !changed}
+                onClick={() => {
+                  onConfirm?.({ ...confirmed, ...controls, ...values });
+                  setEdit(false);
+                  setValues({});
+                }}
+              >
+                Save roles
+              </button>
+            </div>
+          </>
+        ) : (
+          <Facts
+            items={Object.fromEntries(
+              fields.map((k) => [
+                names[k],
+                str(data[k]) || (k === "licence" ? "Not set" : "Unassigned"),
+              ]),
+            )}
+          />
+        )}
+        <details>
+          <summary>All fields</summary>
+          <Facts items={spec} />
+        </details>
+      </section>
+    );
+  }
+
   return (
     <div className="lv-card">
       <div className="lv-tools">
-        <h2>{kind === "model" ? "Interface" : "Spec"}</h2>
+        <h2>Interface</h2>
         {onConfirm && (
           <>
             <button
@@ -137,32 +343,11 @@ function Spec({
       </div>
       {edit ? (
         <>
-          {kind === "dataset" && (
-            <datalist id={optionsId}>
-              {columns.map((column) => (
-                <option key={column} value={column} />
-              ))}
-            </datalist>
-          )}
           {fields.map((k) => (
             <label key={k} className="lv-spec-field">
               {names[k] ?? k}
               <input
                 ref={k === "split" ? splitInput : undefined}
-                list={
-                  kind === "dataset" && k !== "licence" && columns.length
-                    ? optionsId
-                    : undefined
-                }
-                placeholder={
-                  kind === "dataset"
-                    ? k === "licence"
-                      ? "Enter licence"
-                      : columns.length
-                        ? "Choose or enter a column"
-                        : "Enter a column"
-                    : undefined
-                }
                 value={str(values[k] ?? data[k])}
                 onChange={(e) => setValues({ ...values, [k]: e.target.value })}
               />
@@ -171,9 +356,7 @@ function Spec({
         </>
       ) : !hasData ? (
         <p>
-          {kind === "model"
-            ? "No declared input or output."
-            : "No declared label or split."}{" "}
+          No declared input or output.{" "}
           {onConfirm ? "Use Change to add details." : ""}
         </p>
       ) : (
@@ -199,6 +382,7 @@ function Spec({
   );
 }
 function ReportChecks({
+  state,
   report,
   update,
   page,
@@ -223,10 +407,10 @@ function ReportChecks({
         splitMissing(check)
           ? {
               ...check,
-              message:
-                "No split recorded. This check needs at least two observed splits.",
+              unavailable: true,
+              message: "No split recorded.",
             }
-          : check,
+          : { ...check, affected: affectedColumns(report, str(check.name)) },
       )}
       action={(check) => {
         if (splitMissing(check) && chooseSplit)
@@ -263,11 +447,16 @@ function ReportChecks({
               }),
           };
         return {
-          label: "Show examples →",
+          label: samples === "Rows" ? "Preview →" : "Show examples →",
           run: () =>
             update({
               tab: samples,
               query: { issue: name },
+              issueField:
+                affectedColumns(report, name).length === 1
+                  ? affectedColumns(report, name)[0]
+                  : undefined,
+              rowFields: { ...state.rowFields, closed: false },
               scroll: 0,
               selection: undefined,
             }),
@@ -360,6 +549,9 @@ function Overview(props: PanelProps) {
               </div>
             ))}
         </div>
+      )}
+      {r.kind === "dataset" && !image && !r.modalities.includes("text") && (
+        <RowPreview {...props} />
       )}
       <div className="lv-duo">
         <div>
