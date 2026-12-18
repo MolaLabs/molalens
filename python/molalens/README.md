@@ -26,6 +26,16 @@ lens.report(data, model, output="report.html", examples=10)
 lens.view("train.parquet", "classifier.onnx")
 ```
 
+For MolaBoard row comparisons install `mola-lens[comparison]`. Give Lens every original table in a version. The output contains one sorted 64-bit hash per row, including duplicates. Mixed media return `None`.
+
+```python
+from molalens import row_hashes
+
+rows = row_hashes(["train.parquet", "test.parquet"], "rows.bin")
+```
+
+Install `mola-lens[media]` for audio, video and point cloud profiling with `molalens.media.profile(reader)`. The registry profiler provides the bounded reader and controls whether previews are included.
+
 Input paths name local files or directories. A probe reads at most 4 MiB in 64 requests. Read `coverage` before using a measurement. The sample and the distribution reservoir can differ. Use `--full` for all records or `full=True` from Python. A full scan can read the entire source. Interrupt with Ctrl+C. For datasets, pass a `cancel()` callback returning true or a `progress(processed, total)` callback. Only completed index revisions become current.
 
 Check returns 1 for a failed check, 0 otherwise. Read the status in the result to distinguish warnings and unknowns from passes. Invalid input or an inspection error returns 2. Interruption returns 130. With `--json`, errors go to standard error. Pickles are inspected without loading objects. Only select a Python adapter you trust.

@@ -11,6 +11,14 @@ description = "Dataset and model inspection in Python"
 requires-python = ">=3.10"
 dependencies = ["molamodel==0.1.0", "moladata[vision]==0.1.0"]
 
+[project.optional-dependencies]
+comparison = ["pandas>=2"]
+media = [
+    "av>=16,<18",
+    "soundfile>=0.13,<0.14",
+    "laspy[lazrs]>=2.6,<3",
+]
+
 [project.scripts]
 lens = "molalens.cli:main"
 
