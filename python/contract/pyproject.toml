@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mola-lens-contract"
+version = "0.1.0"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+description = "Read saved Lens reports and indexes without opening original files"
+requires-python = ">=3.10"
+dependencies = ["wasmtime>=36"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["molalens_contract"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"../molalens/molalens/schema.py" = "molalens_contract/schema.py"
+"../molalens/molalens/query.py" = "molalens_contract/query.py"
+"../molalens/molalens/partitions.py" = "molalens_contract/partitions.py"
+"../molalens/molalens/interfaces.py" = "molalens_contract/interfaces.py"

@@ -35,6 +35,8 @@ profile.export("profile.html")
 Model(classifier).explain(row, target=True).show()
 ```
 
+For services that check saved reports without the file readers, see [mola-lens-contract](python/contract/README.md).
+
 ## Vision profiles
 
 Install the optional image decoder with `python -m pip install './python/moladata[vision]'`. Run `python python/moladata/examples/alpine.py` for an offline example with image, mask and text annotations. See the [vision guide](python/moladata/README.md#images-masks-and-vision-language-data).
