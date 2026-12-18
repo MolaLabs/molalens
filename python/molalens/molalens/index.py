@@ -1,18 +1,22 @@
 """Write partitioned sample data and read one window of an immutable revision."""
 
+import hashlib
 import json
 import re
 import sqlite3
 import tempfile
 import uuid
+from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .partitions import _GROUP, BATCH_BYTES
 from .privacy import portable
-from .query import TABLES, Records, digest, encode, export_paths, page
+from .query import TABLES, Records, digest, encode, page, path_batches
 from .schema import validate_annotation, validate_sample
 
 __all__ = [
@@ -21,10 +25,53 @@ __all__ = [
     "digest",
     "encode",
     "export_paths",
+    "hash_batches",
     "page",
     "sample",
     "transfer",
 ]
+
+
+def export_paths(output: Path | str, stream: Any, issue: str = "split leakage") -> None:
+    """Write all affected paths in one index revision to a CSV stream."""
+    for chunk in path_batches(output, issue):
+        stream.write(chunk)
+
+
+def _fingerprint(value: str | None) -> bytes:
+    return hashlib.sha256(value.encode("utf-8")).digest() if value else bytes(32)
+
+
+def hash_batches(root: Path) -> Iterator[bytes]:
+    """Stream ordered groups from a fresh Lens index. Raw fields stay in the parser."""
+    revision = (root / "current").read_text()
+    if not re.fullmatch("[a-f0-9]{32}", revision):
+        raise ValueError("Invalid index revision")
+    source = (root / revision / "index.sqlite").absolute().as_uri()
+    with closing(sqlite3.connect(source + "?mode=ro&immutable=1", uri=True)) as db:
+        groups = db.execute(
+            """SELECT hash, count(*), min(nullif(split,'')), max(nullif(split,''))
+               FROM records WHERE collection='examples' AND hash IS NOT NULL
+               GROUP BY hash ORDER BY hash"""
+        )
+        batch = bytearray()
+        for key, count, first, last in groups:
+            if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{64}", key):
+                raise ValueError("Invalid sample hash")
+            batch.extend(
+                _GROUP.pack(
+                    bytes.fromhex(key),
+                    count,
+                    int(first is not None),
+                    _fingerprint(first),
+                    _fingerprint(last),
+                )
+            )
+            if len(batch) == BATCH_BYTES:
+                yield bytes(batch)
+                batch.clear()
+        if batch:
+            yield bytes(batch)
 
 
 def sample(path, locator):

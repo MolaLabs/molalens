@@ -1,14 +1,9 @@
 """Combine independently checked shards without promoting local distributions to global ones."""
 
-import hashlib
-import re
-import sqlite3
 import struct
 from collections.abc import Iterator
-from contextlib import closing
 from copy import deepcopy
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 
@@ -100,42 +95,6 @@ BATCH_GROUPS = 512
 BATCH_BYTES = BATCH_GROUPS * _GROUP.size
 
 
-def _fingerprint(value: str | None) -> bytes:
-    return hashlib.sha256(value.encode("utf-8")).digest() if value else bytes(32)
-
-
-def hash_batches(root: Path) -> Iterator[bytes]:
-    """Stream ordered groups from a fresh Lens index. Raw fields stay in the parser."""
-    revision = (root / "current").read_text()
-    if not re.fullmatch("[a-f0-9]{32}", revision):
-        raise ValueError("Invalid index revision")
-    source = (root / revision / "index.sqlite").absolute().as_uri()
-    with closing(sqlite3.connect(source + "?mode=ro&immutable=1", uri=True)) as db:
-        groups = db.execute(
-            """SELECT hash, count(*), min(nullif(split,'')), max(nullif(split,''))
-               FROM records WHERE collection='examples' AND hash IS NOT NULL
-               GROUP BY hash ORDER BY hash"""
-        )
-        batch = bytearray()
-        for key, count, first, last in groups:
-            if not isinstance(key, str) or not re.fullmatch("[a-f0-9]{64}", key):
-                raise ValueError("Invalid sample hash")
-            batch.extend(
-                _GROUP.pack(
-                    bytes.fromhex(key),
-                    count,
-                    int(first is not None),
-                    _fingerprint(first),
-                    _fingerprint(last),
-                )
-            )
-            if len(batch) == BATCH_BYTES:
-                yield bytes(batch)
-                batch.clear()
-        if batch:
-            yield bytes(batch)
-
-
 def unpack_hashes(batch: bytes) -> Iterator[tuple[bytes, int, str | None, str | None]]:
     """Validate one frame without accepting variable-length input from the parser."""
     if not 0 < len(batch) <= BATCH_BYTES or len(batch) % _GROUP.size:
@@ -193,7 +152,7 @@ def complete_checks(
             count=affected,
             groups=groups,
             coverage=coverage,
-            message=f"{affected} affected in {groups} groups",
+            message=f"{affected} affected in {groups} {'group' if groups == 1 else 'groups'}",
         )
     for sample in report["previews"]:
         key = sample.get("hash")

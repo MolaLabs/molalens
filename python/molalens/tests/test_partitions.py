@@ -1,11 +1,11 @@
 import sqlite3
 
 import pytest
+from molalens.index import hash_batches
 from molalens.partitions import (
     BATCH_BYTES,
     Equality,
     complete_checks,
-    hash_batches,
     unpack_hashes,
 )
 
@@ -68,3 +68,4 @@ def test_partitions_need_complete_hash_coverage():
     assert report["checks"][0]["groups"] == 1
     assert report["checks"][1]["count"] == 2
     assert report["checks"][1]["status"] == "fail"
+    assert report["checks"][1]["message"] == "2 affected in 1 group"

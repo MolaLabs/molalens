@@ -9,6 +9,8 @@ enum Item<'a> {
     Global(&'a str, &'a str),
     Storage(&'a str, &'a str, u64),
     Dims([u64; 16], usize),
+    Module,
+    Dict,
     Mark,
     #[default]
     Other,
@@ -44,11 +46,27 @@ impl<'a> Code<'a> {
     }
 }
 
-fn tensor(items: &[Item], name: Item) -> Option<Value> {
+// TorchScript nests state dictionaries under their module attribute names.
+fn tensor_name(stack: &[Item], leaf: &str) -> Result<String> {
+    use Item::*;
+    let mut name = String::new();
+    for frame in stack.windows(3) {
+        if let [Text(attr), Module, Dict] = frame {
+            if name.len() + attr.len() + 1 + leaf.len() > 1024 {
+                return Err("Pickle name too long");
+            }
+            name.push_str(attr);
+            name.push('.');
+        }
+    }
+    name.push_str(leaf);
+    Ok(name)
+}
+
+fn tensor(items: &[Item], name: &str) -> Option<Value> {
     use Item::*;
     if let [Storage(dtype, key, size), Number(offset), Dims(shape, n), Dims(stride, m), ..] = items
     {
-        let Text(name) = name else { return None };
         let dtype = match *dtype {
             "FloatStorage" => "F32",
             "HalfStorage" => "F16",
@@ -192,11 +210,12 @@ pub fn inspect(bytes: &[u8]) -> Result<Value> {
                             steps.push(s)
                         }
                     }
-                    if let Some([name, Global("torch._utils", func)]) =
+                    if let Some([Text(name), Global("torch._utils", func)]) =
                         stack.get(start.saturating_sub(2)..start)
                     {
                         if func.starts_with("_rebuild_tensor") {
-                            if let Some(layer) = tensor(items, *name) {
+                            let name = tensor_name(&stack[..start - 2], name)?;
+                            if let Some(layer) = tensor(items, &name) {
                                 layers.push(layer)
                             }
                         }
@@ -211,11 +230,23 @@ pub fn inspect(bytes: &[u8]) -> Result<Value> {
                 }
             }
             b'Q' => continue,
+            b'}' => value = Dict,
             b'R' | 129 => {
                 stack.pop();
-                stack.pop();
+                if let Some(Global(module, _)) = stack.pop() {
+                    if op == 129 && (module == "__torch__" || module.starts_with("__torch__.")) {
+                        value = Module;
+                    }
+                }
             }
-            b'a' | b'b' | b'0' => {
+            b'b' => {
+                stack.pop();
+                if let Some(module @ Module) = stack.last_mut() {
+                    *module = Other;
+                }
+                continue;
+            }
+            b'a' | b'0' => {
                 stack.pop();
                 continue;
             }
@@ -238,7 +269,7 @@ pub fn inspect(bytes: &[u8]) -> Result<Value> {
             b'S' | b'V' | b'I' | b'F' | b'L' => {
                 code.line()?;
             }
-            b'N' | b']' | b'}' | b')' | 136 | 137 | 143 => (),
+            b'N' | b']' | b')' | 136 | 137 | 143 => (),
             _ => {
                 unsupported = Some(op);
                 break;

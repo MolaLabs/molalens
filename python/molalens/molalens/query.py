@@ -294,12 +294,6 @@ def page(
         }
 
 
-def export_paths(output: Path | str, stream: Any, issue: str = "split leakage") -> None:
-    """Write all affected paths in one index revision to a CSV stream."""
-    for chunk in path_batches(output, issue):
-        stream.write(chunk)
-
-
 def path_batches(output: Path | str, issue: str) -> Iterator[str]:
     """Visit an immutable index once, keeping only the next CSV chunk in memory."""
     root = Path(output)

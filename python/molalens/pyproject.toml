@@ -18,4 +18,4 @@ lens = "molalens.cli:main"
 molalens = ["assets/*"]
 
 [tool.setuptools.packages.find]
-include = ["molalens"]
+include = ["molalens", "molalens.assets"]

@@ -17,6 +17,8 @@ from ._tensors import (
     resolve,
     selected_file,
 )
+from .privacy import portable
+from .query import digest
 
 _MAX_LAYERS = 16384
 _MAX_SHARDS = 256
@@ -239,8 +241,8 @@ def _load(
             file = Path(name)
             source = remote[name]
             part = probe_reader(name, source.size, source.read) if folder else report
-            if part["structure"]["format"] not in {"safetensors", "gguf"}:
-                raise ValueError("Expected safetensors or GGUF metadata")
+            if part["structure"]["format"] not in {"safetensors", "gguf", "onnx"}:
+                raise ValueError("Expected safetensors, ONNX or GGUF metadata")
         else:
             file = selected_file(path, name) if folder else path
             part = probe(file) if folder else report
@@ -368,7 +370,12 @@ def inspect(
             )
         report["coverage"]["sample"] = report["coverage"]["values"]
         for layer in layers:
-            layer["id"] = layer["name"]
+            name = layer["name"]
+            # Redacted tensor names still need distinct, stable index keys.
+            if portable(name) != name or name.startswith("sha256:"):
+                layer["id"] = "sha256:" + digest(name)
+            else:
+                layer["id"] = name
             layer["share"] = layer["params"] / total if total else None
         if len(selected) > limit:
             report["warnings"].append(f"Showing {limit} of {len(selected)} tensors")

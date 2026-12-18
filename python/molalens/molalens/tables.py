@@ -140,6 +140,7 @@ def _batches(path, fmt):
         )
         with csv.open_csv(
             path,
+            read_options=csv.ReadOptions(use_threads=False),
             parse_options=options,
             convert_options=csv.ConvertOptions(
                 strings_can_be_null=True, null_values=[""]

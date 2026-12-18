@@ -167,7 +167,7 @@ def inspect_ranges(
                 report = identify(manifest, probe_read)
             fmt = report["structure"]["format"]
             if not partial and (
-                fmt in ("safetensors", "gguf")
+                fmt in ("safetensors", "gguf", "onnx")
                 or fmt == "transformers"
                 and any(n.lower().endswith(".safetensors") for n in names)
             ):
@@ -197,7 +197,7 @@ def inspect_ranges(
                     stream = io.BufferedReader(_Stream(size, window), 256 * 1024)
                     stream.size = size
                     files = [stream]
-                elif fmt == "jsonl":
+                else:
                     streams = []
                     for i, file in enumerate(files):
                         stream = io.BufferedReader(
@@ -206,9 +206,6 @@ def inspect_ranges(
                         stream.size = file.size
                         streams.append(stream)
                     files = streams
-                else:
-                    for stream in files:
-                        stream.seek(0)
                 report = datasets.inspect(
                     root,
                     report,

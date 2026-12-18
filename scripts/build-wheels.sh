@@ -7,4 +7,5 @@ python schema/generate.py --check
 for package in moladata molamodel; do
     maturin build --locked --release --manifest-path "python/$package/Cargo.toml" --interpreter "$(command -v python)" --out dist
 done
-python -m build --wheel --outdir "$PWD/dist" python/molalens
+# Build the wheel from a fresh sdist so removed modules cannot survive in build/lib.
+python -m build --outdir "$PWD/dist" python/molalens

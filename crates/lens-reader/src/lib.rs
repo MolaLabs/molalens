@@ -13,6 +13,7 @@ pub mod text;
 mod torch_export;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
+mod xgboost;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 type Result<T> = std::result::Result<T, &'static str>;
@@ -294,10 +295,7 @@ fn detect(s: &mut Source, name: &str) -> Result<Detection> {
         ));
     }
     if first.starts_with(&[8]) || ext == "onnx" {
-        return Ok(model(
-            "onnx",
-            onnx::graph(&s.range(0, s.size.min(2 * 1024 * 1024))?)?,
-        ));
+        return Ok(model("onnx", onnx::graph(s)?));
     }
     let magic = if first.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("png")
@@ -375,16 +373,7 @@ fn detect(s: &mut Source, name: &str) -> Result<Detection> {
         if text.contains("learner")
             && (text.contains("gradient_booster") || text.contains("learner_model_param"))
         {
-            let value: Value = serde_json::from_slice(&prefix).unwrap_or_default();
-            let learner = &value["learner"];
-            let count = learner["learner_model_param"]["num_feature"]
-                .as_str()
-                .and_then(|x| x.parse::<usize>().ok())
-                .filter(|n| *n <= 10000);
-            return Ok(model(
-                "xgboost",
-                json!({"encoding":if text.trim_start().starts_with("{\""){"json"}else{"ubj"},"columns":learner["feature_names"],"inputs":count.map(|n|json!([{"shape":[-1,n],"dtype":"float32"}]))}),
-            ));
+            return Ok(model("xgboost", xgboost::metadata(s, prefix)?));
         }
         let obj: Value = serde_json::from_slice(&prefix)
             .or_else(|_| serde_json::from_str(text.lines().next().unwrap_or("")))

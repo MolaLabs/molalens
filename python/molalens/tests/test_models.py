@@ -257,6 +257,23 @@ def test_joblib_and_lightgbm(tmp_path):
     assert report["spec"]["declared"]["columns"] == ["x", "y"]
 
 
+def test_torchscript_nested_module_names(tmp_path):
+    # Only data.pkl from a traced Sequential of two Sequential(Linear(1, 1)) modules.
+    metadata = Path(__file__).with_name("torchscript-state.bin")
+    file = tmp_path / "blocks.pt"
+    with zipfile.ZipFile(file, "w") as archive:
+        archive.writestr("archive/data.pkl", metadata.read_bytes())
+        for i in range(4):
+            archive.writestr(f"archive/data/{i}", np.float32(i).tobytes())
+    layers = _inspect(file)["structure"]["layers"]
+    assert {layer["name"]: layer["stats"]["mean"] for layer in layers} == {
+        "0.0.weight": 0.0,
+        "0.0.bias": 1.0,
+        "1.0.weight": 2.0,
+        "1.0.bias": 3.0,
+    }
+
+
 def test_torch_export(tmp_path):
     torch = pytest.importorskip("torch")
     from molalens import inspect as read
@@ -555,3 +572,22 @@ def test_real_torch_strided_views_and_offsets(tmp_path):
     assert diff(before, after)["layers"][0]["relative_l2"] == 0
     report = _inspect(before)
     assert report["structure"]["layers"][0]["stats"]["mean"] == float(view.mean())
+
+
+def test_private_tensor_names_keep_distinct_index_keys(tmp_path):
+    from molalens import inspect as inspect_model
+
+    source = _save(
+        tmp_path / "weights.safetensors",
+        **{f"/blocks.{i}/weight": np.array([i], dtype="float32") for i in range(2)},
+    )
+    target = tmp_path / "index"
+    report = inspect_model(source, output=target)
+    layers = report["structure"]["layers"]
+    assert [row["name"] for row in layers] == ["[redacted]"] * 2
+    assert len({row["id"] for row in layers}) == 2
+    for layer in layers:
+        result = page(target, "layers", selected=layer["id"])
+        assert "/blocks." not in json.dumps(result)
+        assert result["selected"]["id"] == layer["id"]
+        assert result["selected"]["stats"]["mean"] == layer["stats"]["mean"]
