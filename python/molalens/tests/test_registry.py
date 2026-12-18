@@ -55,3 +55,31 @@ def test_drift_bounds_wide_tables_text_and_rows_without_changing_lens_values():
     rows = projection["sample"]["rows"]
     assert 0 < len(rows) < 100 and rows[0][0] == "x" * 1000
     assert len(report["previews"]) == 110 and values["0"] == "x" * 1400
+
+
+def test_drift_uses_category_and_boolean_counts_without_empty_rows(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from molalens import inspect
+    from molalens.privacy import portable
+
+    table = pa.table(
+        {
+            "plan": pa.array(["team", "team", "starter", None]).dictionary_encode(),
+            "trial": [True, False, None, False],
+            "token": ["secret", "secret", "secret", "secret"],
+        }
+    )
+    path = tmp_path / "train.parquet"
+    pq.write_table(table, path)
+    report = portable(inspect(path))
+    preview = drift_preview(report)
+    fields = {v["name"]: v for v in preview["profile"]["columns"]}
+    assert fields["plan"]["kind"] == "category"
+    assert fields["plan"]["frequent"] == [
+        {"value": "team", "share": 2 / 3},
+        {"value": "starter", "share": 1 / 3},
+    ]
+    assert fields["trial"]["mean"] == 1 / 3
+    assert fields["trial"]["empty_share"] == 0.25
+    assert not fields["token"].get("frequent")

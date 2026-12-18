@@ -67,6 +67,7 @@ class Field:
         self.integer_bounds = None
 
     def add(self, arr):
+        arr = decode(arr)
         self.nulls += arr.null_count
         if t.is_null(arr.type):
             return

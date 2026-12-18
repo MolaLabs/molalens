@@ -69,6 +69,23 @@ def drift_preview(report: dict[str, Any]) -> dict[str, Any] | None:
         for key in ("mean", "min", "max", "distinct"):
             if key in field:
                 column[key] = field[key]
+        present = measured - field["missing"]
+        top = field.get("top", [])
+        if present and top and sum(v["count"] for v in top) == present:
+            if field["kind"] == "boolean":
+                column["mean"] = (
+                    sum(v["count"] for v in top if v["value"] is True) / present
+                )
+            elif field["kind"] in ("text", "categorical") and all(
+                isinstance(v["value"], str)
+                and len(v["value"]) <= 1000
+                and v["value"] != "[redacted]"
+                for v in top
+            ):
+                column["kind"] = "category"
+                column["frequent"] = [
+                    {"value": v["value"], "share": v["count"] / present} for v in top
+                ]
         columns.append(column)
     if not columns:
         return None

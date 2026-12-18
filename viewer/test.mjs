@@ -146,46 +146,52 @@ try {
         create: true,
       });
   });
-  await button('Show matching rows →').click();
-  await page.getByText(/matches · indexed records/).waitFor();
+  await page.locator('.lv-bars button').first().focus();
+  await button('Show matching rows →').press('Enter');
+  await page.getByText(/20 matches · indexed records/).waitFor();
   async function streamed(rows) {
-    await button('All matching CSV ↓').click();
+    await page.getByText('Export CSV ▾', { exact: true }).click();
+    await button('All matching rows CSV ↓').click();
     await page.getByText(rows + ' records saved', { exact: true }).waitFor();
     const text = await page.evaluate(async () =>
       (await (await window.showSaveFilePicker()).getFile()).text(),
     );
     assert.match(text, /^"path","locator","id","hash","split"/);
     assert.equal(text.trim().split('\r\n').length, rows + 1);
+    await page.getByText('Export CSV ▾', { exact: true }).click();
     console.log('Streamed', rows, 'matches,', text.length, 'bytes');
   }
   await streamed(20);
   await page.getByRole('button', { name: /^score \[/ }).click();
   await page.getByText(/100 matches · indexed records/).waitFor();
   await streamed(100);
-  await button('Next ›').click();
-  await page.getByText('36 in this window · 100 matches').waitFor();
+  await button('Next rows ›').click();
+  await page.getByText('Rows 65–100 of 100 matches').waitFor();
   const selectedRow = page.locator('button.lv-row').nth(4);
   await selectedRow.click();
   const selectedId = await page
-    .locator('.lv-card .lv-tools code')
+    .locator('.lv-inspector details code')
     .first()
     .textContent();
   await button('Spec').click();
-  await button('Change').click();
-  await page.getByLabel('label', { exact: true }).fill('score');
-  await button('Confirm').click();
-  await page.getByText('label · confirmed').waitFor();
+  await button('Edit').click();
+  await page.getByRole('combobox', { name: 'Label column' }).fill('score');
+  await page.getByRole('option', { name: 'score', exact: true }).click();
+  await button('Save roles').click();
+  await page
+    .getByText('Spec confirmed. Save the workspace to keep this change.')
+    .waitFor();
   await button('Rows').click();
   await page.getByText(/The index changed/).waitFor();
-  await page.getByText('64 in this window · 100 matches').waitFor();
+  await page.getByText('Rows 1–64 of 100 matches').waitFor();
   assert.equal(
-    await page.locator('.lv-card .lv-tools code').first().textContent(),
+    await page.locator('.lv-inspector details code').first().textContent(),
     selectedId,
   );
   await button('Show selected record outside this window').click();
   await page.getByText(/^1 match · indexed/).waitFor();
   assert.equal(
-    await page.locator('.lv-card .lv-tools code').first().textContent(),
+    await page.locator('.lv-inspector details code').first().textContent(),
     selectedId,
   );
   console.log(
@@ -429,14 +435,15 @@ try {
   await offline.locator('.lv-focus svg').waitFor();
 
   await offline.goto(pathToFileURL(dataset).href);
-  await downloadable(offline, button('CSV ↓', offline), 'columns.csv');
+  await downloadable(offline, button('Columns CSV', offline), 'columns.csv');
   await button('Log', offline).click();
   await downloadable(
     offline,
     offline.getByTitle('Download chart PNG'),
     'distribution.png',
   );
-  await button('Show matching rows →', offline).click();
+  await offline.locator('.lv-bars button').first().focus();
+  await button('Show matching rows →', offline).press('Enter');
   await offline.getByText(/20 matches · embedded sample/).waitFor();
   await offline.goto(pathToFileURL(model).href);
   await button('Log', offline).click();
