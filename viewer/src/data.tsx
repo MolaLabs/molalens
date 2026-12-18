@@ -171,7 +171,15 @@ export function Columns(props: PanelProps) {
                   <span>{fmt(row.role)}</span>
                   <span>
                     {list(row.histogram).length ? (
-                      <Histogram data={row.histogram} mini />
+                      <Histogram
+                        data={row.histogram}
+                        mini
+                        unit={
+                          row.units === 'characters' && row.distinct !== 1
+                            ? 'characters'
+                            : undefined
+                        }
+                      />
                     ) : row.distinct != null ? (
                       fmt(row.distinct) + ' values'
                     ) : (
@@ -209,7 +217,13 @@ export function Columns(props: PanelProps) {
               data={c.histogram}
               name={
                 c.units === 'characters'
-                  ? 'Rows by text length'
+                  ? c.distinct == null
+                    ? 'Rows by text length'
+                    : 'Text length · ' +
+                      fmt(c.distinct) +
+                      (c.distinct === 1
+                        ? ' distinct value'
+                        : ' distinct values')
                   : 'Rows by value'
               }
               unit={c.units === 'characters' ? 'characters' : undefined}
@@ -555,6 +569,11 @@ function Table({
   const empty = (value: unknown) => missing && (value == null || value === '');
   const display = (value: unknown) => (empty(value) ? 'Missing' : fmt(value));
   const values = obj(row?.values);
+  const emptyFields = new Set(strings(obj(row?.stats).missing));
+  if (missing || strings(row?.issues).includes('empty value')) {
+    for (const [key, value] of Object.entries(values))
+      if (value == null || value === '') emptyFields.add(key);
+  }
   const id = fields.find((k) => /^(?:.*_)?id$/i.test(k) && values[k] != null);
   const ordered = missing
     ? [...fields].sort((a, b) => {
@@ -648,13 +667,23 @@ function Table({
                 Copy JSON
               </button>
             </div>
+            {emptyFields.size > 0 && (
+              <div className="lv-empty-field">
+                {emptyFields.size === 1 ? 'Empty value' : 'Empty values'} ·{' '}
+                <code>{[...emptyFields].join(', ')}</code>
+              </div>
+            )}
             <Search value={q} change={setQ} placeholder="Find a field" />
             <Facts
               literal
+              emptyFields={emptyFields}
               items={Object.fromEntries(
                 Object.entries(values)
                   .filter(([k]) => matches(k, q))
-                  .map(([k, v]) => [k, display(v)]),
+                  .map(([k, v]) => [
+                    k,
+                    emptyFields.has(k) ? 'Empty' : display(v),
+                  ]),
               )}
             />
           </div>

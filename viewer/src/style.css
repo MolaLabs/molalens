@@ -339,6 +339,14 @@
   padding: 8px 0;
   border-top: 1px solid var(--lv-edge);
 }
+.lens-viewer .lv-empty-field,
+.lens-viewer dl > .lv-empty-field {
+  background: #392b1b;
+  color: #ffd084;
+  padding: 8px;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
 .lens-viewer dt {
   min-width: 25%;
 }

@@ -220,8 +220,10 @@ export function Header({
 export function Facts({
   items,
   literal = false,
+  emptyFields,
 }: {
   items: Data;
+  emptyFields?: ReadonlySet<string>;
   literal?: boolean;
 }) {
   return (
@@ -229,7 +231,10 @@ export function Facts({
       {Object.entries(items)
         .filter(([, v]) => v !== undefined)
         .map(([k, v]) => (
-          <div key={k}>
+          <div
+            key={k}
+            className={emptyFields?.has(k) ? 'lv-empty-field' : undefined}
+          >
             <dt>{literal ? k : k.replaceAll('_', ' ')}</dt>
             <dd>{fmt(v)}</dd>
           </div>
@@ -464,7 +469,8 @@ export function Histogram({
     c.toBlob((blob) => blob && save(blob, 'distribution.png'));
   }
   if (bins.length === 1 && active.low === active.high) {
-    if (mini) return <span>Constant</span>;
+    if (mini)
+      return <span>{unit === 'characters' ? 'Fixed length' : 'Constant'}</span>;
     return (
       <div className="lv-chart">
         <b>{name}</b>
