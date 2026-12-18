@@ -193,19 +193,51 @@ function ReportChecks({ report, update, page }: PanelProps) {
   );
 }
 
+function classCount(r: Report) {
+  const count =
+    obj(r.spec.measured).class_count ??
+    (list(r.stats.classes).length || undefined);
+  const label =
+    obj(r.spec.confirmed).label ??
+    r.spec.label ??
+    obj(r.spec.declared).label ??
+    obj(r.spec.inferred).label;
+  return count === 0 && !label && !r.modalities.includes('image')
+    ? 'Not declared'
+    : count;
+}
+
 function Overview(props: PanelProps) {
   const { report: r, update } = props;
   const image = r.modalities.includes('image');
   const cover = Object.fromEntries(
     Object.entries(r.coverage).map(([k, v]) => {
       const c = obj(v);
+      if (c.unit === 'bytes' && c.processed != null)
+        return [
+          k === 'identify' ? 'File identification' : k,
+          [
+            fmt(c.processed) + ' B read',
+            c.total != null ? fmt(c.total) + ' B file' : '',
+            c.complete === false ? 'partial' : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        ];
+      if (k === 'sample' && c.method === 'all records' && c.processed != null)
+        return [
+          'Rows scanned',
+          fmt(c.processed) + (c.total == null ? '' : ' of ' + fmt(c.total)),
+        ];
       const detail = [
         c.processed == null
           ? ''
           : fmt(c.processed) + (c.total == null ? '' : ' of ' + fmt(c.total)),
         str(c.unit),
         str(c.method),
-        c.seed == null ? '' : 'seed ' + fmt(c.seed),
+        c.seed == null || c.method === 'all records'
+          ? ''
+          : 'seed ' + fmt(c.seed),
         c.complete === false ? 'partial' : '',
       ]
         .filter(Boolean)
@@ -231,10 +263,7 @@ function Overview(props: PanelProps) {
             : {
                 Rows: r.structure.rows,
                 Columns: list(r.structure.fields).length || undefined,
-                Classes:
-                  obj(r.spec.measured).class_count ??
-                  (list(r.stats.classes).length || undefined),
-                Sample: scope(r),
+                Classes: classCount(r),
               },
         )
           .filter(([, v]) => v != null)
@@ -417,9 +446,7 @@ export function LensViewer(props: ViewerProps) {
             obj(r.spec.confirmed).label ??
             r.spec.label ??
             obj(r.spec.inferred).label,
-          Classes:
-            obj(r.spec.measured).class_count ??
-            (list(r.stats.classes).length || undefined),
+          Classes: classCount(r),
         };
   const exportButton = !props.hideExport && (
     <button onClick={() => showReview(true)}>Export report</button>

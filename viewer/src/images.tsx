@@ -194,7 +194,7 @@ export function SampleInspector({
   return (
     <div className="lv-card">
       <div className="lv-tools">
-        <h2>Sample</h2>
+        <h2>{obj(row.locator).row != null ? 'Source record' : 'Sample'}</h2>
         <button onClick={() => navigator.clipboard.writeText(str(row.path))}>
           Copy path
         </button>
@@ -202,8 +202,13 @@ export function SampleInspector({
       <code>{fmt(row.path)}</code>
       <Facts
         items={{
-          ...obj(row.locator),
-          Split: row.split,
+          ...Object.fromEntries(
+            Object.entries(obj(row.locator)).map(([k, v]) => [
+              k === 'row' ? 'Source row' : k,
+              v,
+            ]),
+          ),
+          Split: str(row.split) || undefined,
           Resolution: row.width
             ? fmt(row.width) + ' × ' + fmt(row.height)
             : undefined,

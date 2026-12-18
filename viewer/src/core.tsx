@@ -71,6 +71,7 @@ export type ViewerState = {
     scroll?: number;
     nonfinite?: boolean;
   };
+  rowStart?: number;
   rowFields?: { search?: string; start?: number };
   density?: number;
   overlays?: Layers;
@@ -144,7 +145,7 @@ export function scope(r: Report, coverage?: Data) {
       ? fmt(c.processed) + (c.total != null ? ' of ' + fmt(c.total) : '')
       : '',
     str(c.method),
-    c.seed != null ? 'seed ' + fmt(c.seed) : '',
+    c.seed != null && c.method !== 'all records' ? 'seed ' + fmt(c.seed) : '',
     c.complete === false ? 'Partial' : '',
   ]
     .filter(Boolean)
@@ -294,10 +295,12 @@ export function Tabs({
 }
 export function Pager({
   description,
+  unit,
   prev,
   next,
 }: {
   description: string;
+  unit?: string;
   prev?: (() => void) | false;
   next?: (() => void) | false;
 }) {
@@ -305,10 +308,10 @@ export function Pager({
     <div className="lv-tools lv-pager">
       <span>{description}</span>
       <button disabled={!prev} onClick={prev || undefined}>
-        ‹ Previous
+        ‹ Previous{unit && ' ' + unit}
       </button>
       <button disabled={!next} onClick={next || undefined}>
-        Next ›
+        Next{unit && ' ' + unit} ›
       </button>
     </div>
   );
@@ -402,11 +405,13 @@ export function Histogram({
   mini = false,
   select,
   name = 'Distribution',
+  unit,
 }: {
   data: unknown;
   mini?: boolean;
   select?: (b: Bin, last: boolean) => void;
   name?: string;
+  unit?: string;
 }) {
   const [log, setLog] = useState(false),
     [at, setAt] = useState(0);
@@ -418,12 +423,19 @@ export function Histogram({
   const ratio = (n: number) => f(n) / max;
   const index = Math.min(at, bins.length - 1),
     active = bins[index];
-  const label = (i: number) =>
-    '[' +
-    fmt(bins[i].low) +
-    ', ' +
-    fmt(bins[i].high) +
-    (i === bins.length - 1 ? ']' : ')');
+  const label = (i: number) => {
+    const { low, high } = bins[i];
+    if (unit && low === high)
+      return fmt(low) + ' ' + (low === 1 ? 'character' : unit);
+    return (
+      '[' +
+      fmt(low) +
+      ', ' +
+      fmt(high) +
+      (i === bins.length - 1 ? ']' : ')') +
+      (unit ? ' ' + unit : '')
+    );
+  };
   function png() {
     const c = document.createElement('canvas');
     c.width = 1000;
@@ -507,15 +519,16 @@ export function Histogram({
   );
 }
 export function Measures({ data: d }: { data: Data }) {
+  const suffix = d.units === 'characters' ? ' (chars)' : '';
   const join = (...args: unknown[]) =>
     args.some((a) => a != null) ? args.map(fmt).join(' · ') : undefined;
   return (
     <Facts
       items={{
         Count: d.count ?? d.finite,
-        'Mean · Std': join(d.mean, d.std),
-        'Min · Max': join(d.min, d.max),
-        'p1 · p50 · p99': join(d.p1, d.p50, d.p99),
+        ['Mean · Std' + suffix]: join(d.mean, d.std),
+        ['Min · Max' + suffix]: join(d.min, d.max),
+        ['p1 · p50 · p99' + suffix]: join(d.p1, d.p50, d.p99),
         Zeros: d.zeros,
         'Empty · NaN · Inf': join(d.missing, d.nan, d.inf),
         Distinct: d.distinct,

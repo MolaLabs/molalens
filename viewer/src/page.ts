@@ -9,6 +9,8 @@ type Result = {
   recovered?: string;
 };
 
+export const PAGE_SIZE = 64;
+
 export function usePage(
   { report, page }: Pick<ViewerProps, 'report' | 'page'>,
   query: Query,
@@ -35,7 +37,7 @@ export function usePage(
   const request = JSON.stringify({
     ...query,
     revision,
-    limit: 64,
+    limit: PAGE_SIZE,
     cursor: expired ? undefined : query.cursor,
   });
   useEffect(() => {

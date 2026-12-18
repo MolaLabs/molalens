@@ -23,7 +23,7 @@ import {
 import { StreamMatches } from './stream';
 import { Images, SampleInspector } from './images';
 
-import { usePage } from './page';
+import { PAGE_SIZE, usePage } from './page';
 
 function useCatalog(
   props: PanelProps,
@@ -139,7 +139,7 @@ export function Columns(props: PanelProps) {
           label={catalog.indexed ? 'Name A–Z' : 'Schema order'}
         />
         <button disabled={!rows.length} onClick={() => csv(rows, 'columns')}>
-          {catalog.indexed ? 'Window CSV ↓' : 'CSV ↓'}
+          {catalog.indexed ? 'Current page CSV ↓' : 'CSV ↓'}
         </button>
       </div>
       {catalog.pager}
@@ -200,7 +200,12 @@ export function Columns(props: PanelProps) {
             <Histogram
               key={str(c.name)}
               data={c.histogram}
-              name="Rows by value"
+              name={
+                c.units === 'characters'
+                  ? 'Rows by text length'
+                  : 'Rows by value'
+              }
+              unit={c.units === 'characters' ? 'characters' : undefined}
               select={(b, last) =>
                 update({
                   tab: 'Rows',
@@ -280,7 +285,7 @@ export function Classes(props: PanelProps) {
           change={(order) => update({ classes: { search: q, order } })}
         />
         <button disabled={!rows.length} onClick={() => csv(rows, 'classes')}>
-          {catalog.indexed ? 'Window CSV ↓' : 'CSV ↓'}
+          {catalog.indexed ? 'Current page CSV ↓' : 'CSV ↓'}
         </button>
       </div>
       {catalog.pager}
@@ -542,7 +547,7 @@ function Table({
   const view = fields.slice(start, start + 6);
   const style = {
     gridTemplateColumns:
-      'repeat(' + Math.max(view.length, 1) + ',minmax(90px,1fr))',
+      'repeat(' + Math.max(view.length, 1) + ',minmax(64px,1fr))',
   };
   return (
     <div className="lv-pair">
@@ -550,6 +555,7 @@ function Table({
         <div className="lv-card lv-list">
           {fields.length > 6 && (
             <Pager
+              unit="columns"
               description={
                 fmt(start + 1) +
                 '–' +
@@ -562,10 +568,15 @@ function Table({
               next={start + 6 < fields.length && (() => setStart(start + 6))}
             />
           )}
-          <div className="lv-row" style={style}>
+          <div className="lv-row lv-field-header" style={style}>
             {view.map((k) => (
               <b key={k} title={k}>
-                {k}
+                {k.split(/(?<=[_.-])/).map((part, i) => (
+                  <span key={i}>
+                    {part}
+                    <wbr />
+                  </span>
+                ))}
               </b>
             ))}
           </div>
@@ -637,10 +648,11 @@ export function DatasetView(props: PanelProps) {
       : undefined;
   const row = rows.find((i) => i.id === state.selection) ?? pinned ?? rows[0];
   const select = (item: Data) => update({ selection: str(item.id) });
-  const filter = (patch: Query) => {
+  const start = !window?.previous || recovered ? 0 : state.rowStart;
+  const filter = (patch: Query, rowStart?: number) => {
     const next = { ...query, cursor: undefined, ...patch };
-    if (leak) update({ leakage: { query: next } });
-    else update({ query: next, scroll: 0, selection: undefined });
+    if (leak) update({ leakage: { query: next }, rowStart });
+    else update({ query: next, scroll: 0, selection: undefined, rowStart });
   };
   const images = r.modalities.includes('image'),
     text = r.modalities.includes('text');
@@ -730,7 +742,7 @@ export function DatasetView(props: PanelProps) {
               )
             }
           >
-            {page ? 'Window' : 'Matching'} CSV ↓
+            {page ? 'Current page' : 'Matching rows'} CSV ↓
           </button>
         )}
         {leak && rows.length > 0 && (
@@ -823,17 +835,29 @@ export function DatasetView(props: PanelProps) {
       )}
       {window && (
         <Pager
+          unit={images || text ? 'samples' : 'rows'}
           description={
-            rows.length + ' in this window · ' + fmt(count) + ' matches'
+            !count
+              ? 'No matches'
+              : start == null
+                ? `${rows.length} shown · ${fmt(count)} matches`
+                : `${images || text ? 'Samples' : 'Rows'} ${fmt(start + 1)}–${fmt(start + rows.length)} of ${fmt(count)} ${count === 1 ? 'match' : 'matches'}`
           }
           prev={
             !!window.previous &&
             (() =>
-              filter({ cursor: window.previous, revision: window.revision }))
+              filter(
+                { cursor: window.previous, revision: window.revision },
+                start == null ? undefined : Math.max(0, start - PAGE_SIZE),
+              ))
           }
           next={
             !!window.next &&
-            (() => filter({ cursor: window.next, revision: window.revision }))
+            (() =>
+              filter(
+                { cursor: window.next, revision: window.revision },
+                start == null ? undefined : start + rows.length,
+              ))
           }
         />
       )}

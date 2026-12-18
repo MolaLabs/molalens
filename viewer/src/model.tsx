@@ -32,9 +32,37 @@ export function Checks({
   checks: Data[];
   command?: string;
 }) {
+  const common = checks.map((c) => obj(c.coverage));
+  const first = common[0];
+  const shared =
+    first &&
+    first.processed != null &&
+    common.every((c) =>
+      ['processed', 'total', 'method', 'unit', 'seed'].every(
+        (k) => c[k] === first[k],
+      ),
+    );
+  const labels: Record<string, string> = {
+    pass: 'Passed',
+    fail: 'Failed',
+    warning: 'Warning',
+    unknown: 'Partial',
+  };
   return (
     <>
       <div className="lv-card">
+        {shared && (
+          <small>
+            {fmt(first.processed)}
+            {first.total != null && first.processed !== first.total
+              ? ' of ' + fmt(first.total)
+              : ''}{' '}
+            {str(first.unit)} · {str(first.method)}
+            {first.method !== 'all records' && first.seed != null
+              ? ' · seed ' + fmt(first.seed)
+              : ''}
+          </small>
+        )}
         {!checks.length && <p>No checks recorded</p>}
         {checks.map((c, i) => {
           const link = action?.(c);
@@ -42,17 +70,24 @@ export function Checks({
           const coverage = obj(c.coverage);
           return (
             <div key={i} className="lv-result">
-              <span data-status={str(c.status)}>{fmt(c.status)}</span>
+              <span data-status={str(c.status)}>
+                {labels[str(c.status)] ?? fmt(c.status)}
+              </span>
               <div>
-                <b>{fmt(c.name)}</b>
-                <p>{str(c.message)}</p>
-                {coverage.processed != null && (
+                <b>{fmt(c.name).replace(/^./, (s) => s.toUpperCase())}</b>
+                {c.message !== 'Not fully checked' && <p>{str(c.message)}</p>}
+                {shared &&
+                  coverage.complete === false &&
+                  c.status !== 'unknown' && <small>Partial coverage</small>}
+                {!shared && coverage.processed != null && (
                   <small>
                     {fmt(coverage.processed)}
                     {coverage.total != null &&
                       ' of ' + fmt(coverage.total)}{' '}
                     {str(coverage.unit)} · {str(coverage.method)}
-                    {coverage.seed != null && ' · seed ' + fmt(coverage.seed)}
+                    {coverage.method !== 'all records' &&
+                      coverage.seed != null &&
+                      ' · seed ' + fmt(coverage.seed)}
                     {coverage.complete === false && ' · Partial'}
                   </small>
                 )}
@@ -320,7 +355,7 @@ export function ModelView(props: PanelProps) {
           disabled={!filtered.length}
           onClick={() => csv(filtered, 'layers')}
         >
-          {indexed ? 'Window CSV ↓' : 'CSV ↓'}
+          {indexed ? 'Current page CSV ↓' : 'CSV ↓'}
         </button>
       </div>
       {(busy || error || recovered) && (

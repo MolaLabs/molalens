@@ -117,11 +117,13 @@ export function StreamMatches(props: Options) {
           title={
             picker
               ? 'Stream matching indexed records to disk'
-              : 'This browser cannot stream to a local file. Download the current window instead.'
+              : 'This browser cannot stream to a local file. Download the current page instead.'
           }
           onClick={start}
         >
-          {props.pathsOnly ? 'Export affected paths ↓' : 'All matching CSV ↓'}
+          {props.pathsOnly
+            ? 'Export affected paths ↓'
+            : 'All matching rows CSV ↓'}
         </button>
       )}
       {message && <span role="status">{message}</span>}

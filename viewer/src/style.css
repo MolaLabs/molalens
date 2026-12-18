@@ -250,6 +250,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.lens-viewer .lv-row.lv-field-header {
+  padding-block: 8px;
+  height: auto;
+  background: #242424;
+}
+.lens-viewer .lv-field-header > b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .lens-viewer .lv-column {
   grid-template-columns: 2.2fr 0.85fr 1.25fr 0.8fr 0.7fr;
   min-width: 520px;
