@@ -104,6 +104,8 @@ export function Columns(props: PanelProps) {
         : str(a.name).localeCompare(str(b.name)),
     );
   const c = rows.find((c) => c.name === state.field) ?? rows[0];
+  const measured = c && (obj(c.coverage).processed ?? c.measured ?? c.count);
+  const coverage = obj(r.coverage.sample).processed ?? r.coverage.processed;
   const showRole = new Set(source.map((row) => str(row.role))).size > 1;
   const columns = {
     gridTemplateColumns:
@@ -122,7 +124,7 @@ export function Columns(props: PanelProps) {
     <>
       <div className="lv-tools">
         <b>
-          {rows.length} columns <small>{scope(r)}</small>
+          {rows.length} columns{!props.tab && <small> · {scope(r)}</small>}
         </b>
         <Search
           value={q}
@@ -152,7 +154,7 @@ export function Columns(props: PanelProps) {
           label={catalog.indexed ? 'Name A–Z' : 'Schema order'}
         />
         <button disabled={!rows.length} onClick={() => csv(rows, 'columns')}>
-          {catalog.indexed ? 'Current page CSV ↓' : 'CSV ↓'}
+          {catalog.indexed ? 'Columns CSV · current page' : 'Columns CSV'}
         </button>
       </div>
       {catalog.pager}
@@ -221,7 +223,8 @@ export function Columns(props: PanelProps) {
               <code>{fmt(c.name)}</code>
             </h2>
             <p>
-              {fmt(c.type)} · {fmt(c.role)} · {scope(r)}
+              {fmt(c.type)} · {fmt(c.role)}
+              {typeof measured === 'number' && measured !== coverage && ' · ' + fmt(measured) + ' records'}
             </p>
             {c.units === 'characters' && c.min != null && c.min === c.max && (
               <p>

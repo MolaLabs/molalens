@@ -102,6 +102,7 @@ export type ViewerProps = {
   thumbnail?: (path: string, signal: AbortSignal) => string | Promise<Blob>;
   fullImage?: (path: string, signal: AbortSignal) => string | Promise<Blob>;
   hideExport?: boolean;
+  renderExport?: (open: () => void) => ReactNode;
   offline?: boolean;
   onRefresh?: () => void;
 };

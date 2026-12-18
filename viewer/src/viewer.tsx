@@ -732,7 +732,7 @@ export function LensViewer(props: ViewerProps) {
             obj(r.spec.inferred).label,
           Classes: classCount(r),
         };
-  const exportButton = !props.hideExport && (
+  const exportButton = props.hideExport ? null : props.renderExport ? props.renderExport(() => showReview(true)) : (
     <button onClick={() => showReview(true)}>Export report</button>
   );
   return (
