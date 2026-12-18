@@ -178,7 +178,14 @@ export function Columns(props: PanelProps) {
                       '—'
                     )}
                   </span>
-                  <span>{fmt(row.mean)}</span>
+                  <span title={fmt(row.mean)}>
+                    {typeof row.mean === 'number'
+                      ? row.mean.toLocaleString('en-US', {
+                          maximumFractionDigits: 2,
+                        })
+                      : fmt(row.mean)}
+                    {row.mean != null && row.units === 'characters' && ' chars'}
+                  </span>
                   <span>
                     {den && row.missing != null
                       ? fmt(+((100 * num(row.missing)) / den).toFixed(2)) + '%'
@@ -544,7 +551,19 @@ function Table({
     ...list(props.report.structure.fields).map((c) => str(c.name)),
     ...rows.flatMap((r) => Object.keys(obj(r.values))),
   ]);
-  const view = fields.slice(start, start + 6);
+  const missing = props.state.query?.issue === 'empty value';
+  const empty = (value: unknown) => missing && (value == null || value === '');
+  const display = (value: unknown) => (empty(value) ? 'Missing' : fmt(value));
+  const values = obj(row?.values);
+  const id = fields.find((k) => /^(?:.*_)?id$/i.test(k) && values[k] != null);
+  const ordered = missing
+    ? [...fields].sort((a, b) => {
+        const rank = (key: string) =>
+          key === id ? 0 : empty(values[key]) ? 1 : 2;
+        return rank(a) - rank(b);
+      })
+    : fields;
+  const view = ordered.slice(start, start + 6);
   const style = {
     gridTemplateColumns:
       'repeat(' + Math.max(view.length, 1) + ',minmax(64px,1fr))',
@@ -593,7 +612,14 @@ function Table({
                 onClick={() => select(rows[i])}
               >
                 {view.map((k) => (
-                  <span key={k}>{fmt(obj(rows[i].values)[k])}</span>
+                  <span
+                    key={k}
+                    className={
+                      empty(obj(rows[i].values)[k]) ? 'lv-missing' : undefined
+                    }
+                  >
+                    {display(obj(rows[i].values)[k])}
+                  </span>
                 ))}
               </button>
             )}
@@ -604,7 +630,16 @@ function Table({
         <div>
           <div className="lv-card">
             <div className="lv-tools">
-              <code>{str(row.id).slice(0, 12)}</code>
+              <div>
+                {id && (
+                  <code>
+                    {id} · {fmt(values[id])}
+                  </code>
+                )}
+                <small style={{ display: 'block' }} title={str(row.id)}>
+                  Sample ID · {str(row.id).slice(0, 12)}
+                </small>
+              </div>
               <button
                 onClick={() =>
                   navigator.clipboard.writeText(JSON.stringify(row.values))
@@ -615,8 +650,11 @@ function Table({
             </div>
             <Search value={q} change={setQ} placeholder="Find a field" />
             <Facts
+              literal
               items={Object.fromEntries(
-                Object.entries(obj(row.values)).filter(([k]) => matches(k, q)),
+                Object.entries(values)
+                  .filter(([k]) => matches(k, q))
+                  .map(([k, v]) => [k, display(v)]),
               )}
             />
           </div>
@@ -652,7 +690,14 @@ export function DatasetView(props: PanelProps) {
   const filter = (patch: Query, rowStart?: number) => {
     const next = { ...query, cursor: undefined, ...patch };
     if (leak) update({ leakage: { query: next }, rowStart });
-    else update({ query: next, scroll: 0, selection: undefined, rowStart });
+    else
+      update({
+        query: next,
+        scroll: 0,
+        selection: undefined,
+        rowStart,
+        rowFields: undefined,
+      });
   };
   const images = r.modalities.includes('image'),
     text = r.modalities.includes('text');
@@ -726,24 +771,38 @@ export function DatasetView(props: PanelProps) {
           {query.descending ? '↓' : '↑'}
         </button>
         {!leak && (
-          <button
-            disabled={!rows.length}
-            onClick={() =>
-              csv(
-                rows.map(({ path, id, split, values, text, turns }) => ({
-                  path,
-                  id,
-                  split,
-                  ...obj(values),
-                  text,
-                  turns,
-                })),
-                'matches',
-              )
-            }
-          >
-            {page ? 'Current page' : 'Matching rows'} CSV ↓
-          </button>
+          <details className="lv-export">
+            <summary>Export CSV ▾</summary>
+            <div>
+              <button
+                disabled={!rows.length}
+                onClick={() =>
+                  csv(
+                    rows.map(({ path, id, split, values, text, turns }) => ({
+                      path,
+                      id,
+                      split,
+                      ...obj(values),
+                      text,
+                      turns,
+                    })),
+                    'matches',
+                  )
+                }
+              >
+                {page ? 'Current page' : 'Matching rows'}
+              </button>
+              {page && window?.revision && count > 0 && (
+                <StreamMatches
+                  key={request}
+                  page={page}
+                  query={query}
+                  revision={window.revision}
+                  count={count}
+                />
+              )}
+            </div>
+          </details>
         )}
         {leak && rows.length > 0 && (
           <button
@@ -767,7 +826,8 @@ export function DatasetView(props: PanelProps) {
         {page &&
           window?.revision &&
           count > 0 &&
-          (!leak || count > rows.length) && (
+          leak &&
+          count > rows.length && (
             <StreamMatches
               key={request}
               page={page}

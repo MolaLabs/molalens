@@ -217,14 +217,20 @@ export function Header({
     </>
   );
 }
-export function Facts({ items }: { items: Data }) {
+export function Facts({
+  items,
+  literal = false,
+}: {
+  items: Data;
+  literal?: boolean;
+}) {
   return (
     <dl>
       {Object.entries(items)
         .filter(([, v]) => v !== undefined)
         .map(([k, v]) => (
           <div key={k}>
-            <dt>{k.replaceAll('_', ' ')}</dt>
+            <dt>{literal ? k : k.replaceAll('_', ' ')}</dt>
             <dd>{fmt(v)}</dd>
           </div>
         ))}
@@ -456,6 +462,22 @@ export function Histogram({
       ctx.fillRect(24 + i * w, 404 - h, Math.max(1, w - 2), h);
     });
     c.toBlob((blob) => blob && save(blob, 'distribution.png'));
+  }
+  if (bins.length === 1 && active.low === active.high) {
+    if (mini) return <span>Constant</span>;
+    return (
+      <div className="lv-chart">
+        <b>{name}</b>
+        <p>
+          {fmt(total)} {total === 1 ? 'record' : 'records'} · {label(0)}
+        </p>
+        {select && (
+          <button className="lv-link" onClick={() => select(active, true)}>
+            Show matching rows →
+          </button>
+        )}
+      </div>
+    );
   }
   if (mini)
     return (

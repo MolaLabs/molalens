@@ -252,37 +252,40 @@ function Overview(props: PanelProps) {
   }
   return (
     <>
-      <div className="lv-meta">
-        {Object.entries(
-          r.kind === 'model'
-            ? {
-                Format: r.structure.format,
-                Tensors: r.stats.tensors,
-                Parameters: r.stats.params,
-              }
-            : {
-                Rows: r.structure.rows,
-                Columns: list(r.structure.fields).length || undefined,
-                Classes: classCount(r),
-              },
-        )
-          .filter(([, v]) => v != null)
-          .map(([k, v]) => (
-            <div key={k}>
-              <small>{k}</small>
-              {fmt(v)}
-            </div>
-          ))}
-      </div>
+      {(r.kind === 'model' || !props.tab) && (
+        <div className="lv-meta">
+          {Object.entries(
+            r.kind === 'model'
+              ? {
+                  Format: r.structure.format,
+                  Tensors: r.stats.tensors,
+                  Parameters: r.stats.params,
+                }
+              : {
+                  Rows: r.structure.rows,
+                  Columns: list(r.structure.fields).length || undefined,
+                  Classes: classCount(r),
+                },
+          )
+            .filter(([, v]) => v != null)
+            .map(([k, v]) => (
+              <div key={k}>
+                <small>{k}</small>
+                {fmt(v)}
+              </div>
+            ))}
+        </div>
+      )}
       <div className="lv-duo">
         <div>
-          <Spec {...props} />
-          <div className="lv-card">
-            <h2>Coverage</h2>
-            <Facts items={cover} />
-          </div>
+          <ReportChecks {...props} />
         </div>
         <div>
+          <Spec {...props} />
+          <details className="lv-card">
+            <summary>Scan details</summary>
+            <Facts items={cover} />
+          </details>
           {!!classes.length && (
             <div className="lv-card">
               <div className="lv-tools">
@@ -324,7 +327,6 @@ function Overview(props: PanelProps) {
               <Facts items={obj(r.stats.splits)} />
             </div>
           )}
-          <ReportChecks {...props} />
         </div>
       </div>
     </>
@@ -481,7 +483,13 @@ export function LensViewer(props: ViewerProps) {
             change={(tab) => update({ tab })}
           />
         ) : (
-          <span>{scope(r)}</span>
+          <span>
+            {scope(r)}
+            {active === 'Overview' &&
+              r.kind === 'dataset' &&
+              classCount(r) != null &&
+              ' · Classes ' + fmt(classCount(r))}
+          </span>
         )}
         {controlled && exportButton}
       </div>

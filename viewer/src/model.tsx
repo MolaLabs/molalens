@@ -32,6 +32,8 @@ export function Checks({
   checks: Data[];
   command?: string;
 }) {
+  const priority = (c: Data) =>
+    c.status === 'fail' ? 0 : c.status === 'pass' ? 2 : 1;
   const common = checks.map((c) => obj(c.coverage));
   const first = common[0];
   const shared =
@@ -51,6 +53,7 @@ export function Checks({
   return (
     <>
       <div className="lv-card">
+        <h2>Checks</h2>
         {shared && (
           <small>
             {fmt(first.processed)}
@@ -64,45 +67,47 @@ export function Checks({
           </small>
         )}
         {!checks.length && <p>No checks recorded</p>}
-        {checks.map((c, i) => {
-          const link = action?.(c);
-          const inspectRow = num(c.count) > 0 && inspect?.(str(c.name));
-          const coverage = obj(c.coverage);
-          return (
-            <div key={i} className="lv-result">
-              <span data-status={str(c.status)}>
-                {labels[str(c.status)] ?? fmt(c.status)}
-              </span>
-              <div>
-                <b>{fmt(c.name).replace(/^./, (s) => s.toUpperCase())}</b>
-                {c.message !== 'Not fully checked' && <p>{str(c.message)}</p>}
-                {shared &&
-                  coverage.complete === false &&
-                  c.status !== 'unknown' && <small>Partial coverage</small>}
-                {!shared && coverage.processed != null && (
-                  <small>
-                    {fmt(coverage.processed)}
-                    {coverage.total != null &&
-                      ' of ' + fmt(coverage.total)}{' '}
-                    {str(coverage.unit)} · {str(coverage.method)}
-                    {coverage.method !== 'all records' &&
-                      coverage.seed != null &&
-                      ' · seed ' + fmt(coverage.seed)}
-                    {coverage.complete === false && ' · Partial'}
-                  </small>
+        {[...checks]
+          .sort((a, b) => priority(a) - priority(b))
+          .map((c, i) => {
+            const link = action?.(c);
+            const inspectRow = num(c.count) > 0 && inspect?.(str(c.name));
+            const coverage = obj(c.coverage);
+            return (
+              <div key={i} className="lv-result">
+                <span data-status={str(c.status)}>
+                  {labels[str(c.status)] ?? fmt(c.status)}
+                </span>
+                <div>
+                  <b>{fmt(c.name).replace(/^./, (s) => s.toUpperCase())}</b>
+                  {c.message !== 'Not fully checked' && <p>{str(c.message)}</p>}
+                  {shared &&
+                    coverage.complete === false &&
+                    c.status !== 'unknown' && <small>Partial coverage</small>}
+                  {!shared && coverage.processed != null && (
+                    <small>
+                      {fmt(coverage.processed)}
+                      {coverage.total != null &&
+                        ' of ' + fmt(coverage.total)}{' '}
+                      {str(coverage.unit)} · {str(coverage.method)}
+                      {coverage.method !== 'all records' &&
+                        coverage.seed != null &&
+                        ' · seed ' + fmt(coverage.seed)}
+                      {coverage.complete === false && ' · Partial'}
+                    </small>
+                  )}
+                </div>
+                {(link || inspectRow) && (
+                  <button
+                    className="lv-link"
+                    onClick={link?.run || inspectRow || undefined}
+                  >
+                    {link?.label ?? 'Show examples →'}
+                  </button>
                 )}
               </div>
-              {(link || inspectRow) && (
-                <button
-                  className="lv-link"
-                  onClick={link?.run || inspectRow || undefined}
-                >
-                  {link?.label ?? 'Show examples →'}
-                </button>
-              )}
-            </div>
-          );
-        })}
+            );
+          })}
       </div>
       {command && (
         <div className="lv-card">
