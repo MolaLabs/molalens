@@ -1,4 +1,4 @@
-import { ColumnPicker, ColumnValues, RecordTable, useFields } from './records';
+import { affectedColumns, ColumnPicker, ColumnValues, RecordTable, useFields } from './records';
 import {
   Choose,
   Facts,
@@ -106,6 +106,15 @@ export function Columns(props: PanelProps) {
   const c = rows.find((c) => c.name === state.field) ?? rows[0];
   const measured = c && (obj(c.coverage).processed ?? c.measured ?? c.count);
   const coverage = obj(r.coverage.sample).processed ?? r.coverage.processed;
+  const sample=obj(r.coverage.sample)
+  const exact=sample.method==='all records' && sample.complete!==false && typeof coverage==='number' && coverage===sample.total
+  const uniqueText=(field:Data)=> exact && field.units==='characters' && field.distinct===coverage && field.missing===0 && num(coverage)>0
+  const fixed=c?.units==='characters'&&c.min!=null&&c.min===c.max
+  const uniform=exact && fixed && typeof c.distinct==='number' && typeof c.missing==='number' && num(c.finite)+num(c.missing)===coverage
+  const total=typeof measured==='number'?measured:num(coverage)
+  const missing=num(c?.missing)
+  const canOpen=missing>0 && (props.page || r.previews.some(row=>strings(row.issues).includes('empty value')))
+  const missingColumns=affectedColumns(r,'empty value')
   const showRole = new Set(source.map((row) => str(row.role))).size > 1;
   const columns = {
     gridTemplateColumns:
@@ -186,7 +195,7 @@ export function Columns(props: PanelProps) {
                   <code title={str(row.name)}>{fmt(row.name)}</code>
                   {showRole && <span>{fmt(row.role)}</span>}
                   <span title={fmt(row.type)}>{fmt(row.type)}</span>
-                  <span className="lv-number">{fmt(row.distinct)}</span>
+                  <span className="lv-number" title={fmt(row.distinct)}>{uniqueText(row)?'All unique':fmt(row.distinct)}</span>
                   <span
                     className={
                       num(row.missing) > 0
@@ -226,16 +235,18 @@ export function Columns(props: PanelProps) {
               {fmt(c.type)} · {fmt(c.role)}
               {typeof measured === 'number' && measured !== coverage && ' · ' + fmt(measured) + ' records'}
             </p>
-            {c.units === 'characters' && c.min != null && c.min === c.max && (
-              <p>
-                <b>
-                  {c.distinct != null ? fmt(c.distinct) + ' distinct · ' : ''}
-                  {fmt(c.min)} characters
-                </b>
-              </p>
-            )}
+            {fixed && <p><b>{c.distinct!=null ? fmt(c.distinct)+(uniqueText(c)?' unique':' distinct')+' · ':''}{fmt(c.min)} characters</b></p>}
+            {missing>0 && <div>
+              <p>{total>=missing && fmt(total-missing)+' present · '}{fmt(missing)} missing{total>=missing && ' ('+((100*missing)/total).toFixed(1)+'%)'}</p>
+              {canOpen && <button className="lv-link" onClick={()=>update({
+                tab:r.modalities.includes('text')?'Samples':'Rows',
+                query:{issue:'empty value'},issueField:str(c.name),
+                rowFields:{...state.rowFields,closed:false},rowStart:0,scroll:0,selection:undefined
+              })}>{missingColumns.length===1 && !catalog.indexed ? 'View missing rows →' : 'View rows with any missing value →'}</button>}
+            </div>}
+            {uniform && !missing && <p>No missing values</p>}
             <ColumnValues props={props} column={c} />
-            <Histogram
+            {(!uniform || list(c.histogram).length>1) && <Histogram
               key={str(c.name)}
               data={c.histogram}
               name={
@@ -263,8 +274,8 @@ export function Columns(props: PanelProps) {
                   scroll: 0,
                 })
               }
-            />
-            <Measures data={c} />
+            />}
+            {!uniform && <Measures data={c} />}
           </div>
         )}
       </div>

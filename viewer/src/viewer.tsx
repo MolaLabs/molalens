@@ -387,7 +387,8 @@ function ReportChecks({
   update,
   page,
   chooseSplit,
-}: PanelProps & { chooseSplit?: () => void }) {
+  shownCoverage,
+}: PanelProps & { chooseSplit?: () => void; shownCoverage?:Data }) {
   const noSplit =
     report.kind === "dataset" &&
     !report.spec.split &&
@@ -403,6 +404,7 @@ function ReportChecks({
   );
   return (
     <Checks
+      shownCoverage={shownCoverage}
       checks={report.checks.map((check) =>
         splitMissing(check)
           ? {
@@ -557,6 +559,7 @@ function Overview(props: PanelProps) {
         <div>
           <ReportChecks
             {...props}
+            shownCoverage={props.tab && r.kind==="dataset" ? obj(r.coverage.sample) : undefined}
             chooseSplit={
               props.onConfirm ? () => splitPicker.current?.open() : undefined
             }
@@ -732,6 +735,10 @@ export function LensViewer(props: ViewerProps) {
             obj(r.spec.inferred).label,
           Classes: classCount(r),
         };
+  const sample=obj(r.coverage.sample)
+  const overview=active==="Overview" && r.kind==="dataset"
+  const scan=overview && sample.method==="all records" && sample.processed!=null && sample.processed===sample.total && sample.complete!==false ? fmt(sample.processed)+(sample.processed===1?" row scanned":" rows scanned") : scope(r)
+  const classes=overview ? classCount(r) : undefined
   const exportButton = props.hideExport ? null : props.renderExport ? props.renderExport(() => showReview(true)) : (
     <button onClick={() => showReview(true)}>Export report</button>
   );
@@ -765,13 +772,10 @@ export function LensViewer(props: ViewerProps) {
             change={(tab) => update({ tab })}
           />
         ) : (
-          <span>
-            {scope(r)}
-            {active === "Overview" &&
-              r.kind === "dataset" &&
-              classCount(r) != null &&
-              " · Classes " + fmt(classCount(r))}
-          </span>
+          <div className="lv-scan">
+            <span>{scan}{typeof classes==="number" && " · Classes "+fmt(classes)}</span>
+            {overview && props.overviewActions}
+          </div>
         )}
         {controlled && exportButton}
       </div>

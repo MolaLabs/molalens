@@ -139,6 +139,23 @@
 .lens-viewer summary {
   margin: 6px 0;
 }
+.lens-viewer .lv-scan {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap: 6px 16px;
+}
+.lens-viewer .lv-row > .lv-missing {
+  display:block;
+  min-height:0;
+  color:#ffd084;
+  background:transparent;
+}
+.lens-viewer .lv-row > .lv-missing[title="Missing"] {
+  border-radius:4px;
+  background:#42331f;
+  text-align:center;
+}
 .lens-viewer .lv-tools {
   display: flex;
   align-items: center;

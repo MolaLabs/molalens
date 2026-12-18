@@ -26,8 +26,10 @@ export function Checks({
   checks,
   command,
   inspect,
+  shownCoverage,
   action,
 }: {
+  shownCoverage?: Data;
   action?: (check: Data) => { label: string; run: () => void } | undefined;
   inspect?: (name: string) => (() => void) | undefined;
   checks: Data[];
@@ -45,6 +47,7 @@ export function Checks({
         (k) => c[k] === first[k],
       ),
     );
+  const repeated = shownCoverage && shared && ['processed','total','method','unit','seed','complete'].every(k=>first[k]===shownCoverage[k])
   const labels: Record<string, string> = {
     pass: 'Passed',
     fail: 'Failed',
@@ -55,7 +58,7 @@ export function Checks({
     <>
       <div className="lv-card">
         <h2>Checks</h2>
-        {shared && (
+        {shared && !repeated && (
           <small>
             {fmt(first.processed)}
             {first.total != null && first.processed !== first.total
@@ -81,7 +84,7 @@ export function Checks({
               c.name === 'empty value' &&
               count > 0 &&
               total >= count &&
-              coverage.unit === 'rows';
+              (coverage.unit === 'rows'||coverage.unit==='records');
             return (
               <div key={i} className="lv-result">
                 <span data-status={str(c.status)}>
@@ -100,7 +103,7 @@ export function Checks({
                   )}
                   {byRow ? (
                     <p>
-                      {fmt(count)} {count === 1 ? 'row' : 'rows'} ·{' '}
+                      {fmt(count)} of {fmt(total)} {total === 1 ? 'row' : 'rows'} ·{' '}
                       {fmt(Math.round((count * 1000) / total) / 10)}%
                     </p>
                   ) : (

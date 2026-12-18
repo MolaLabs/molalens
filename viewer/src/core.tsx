@@ -101,6 +101,7 @@ export type ViewerProps = {
   page?: (query: Query, signal: AbortSignal) => Promise<Page>;
   thumbnail?: (path: string, signal: AbortSignal) => string | Promise<Blob>;
   fullImage?: (path: string, signal: AbortSignal) => string | Promise<Blob>;
+  overviewActions?: ReactNode;
   hideExport?: boolean;
   renderExport?: (open: () => void) => ReactNode;
   offline?: boolean;
@@ -569,8 +570,9 @@ export function Measures({ data: d }: { data: Data }) {
         ['Mean · Std' + suffix]: join(d.mean, d.std),
         ['Min · Max' + suffix]: join(d.min, d.max),
         ['p1 · p50 · p99' + suffix]: join(d.p1, d.p50, d.p99),
-        Zeros: d.zeros,
-        'Empty · NaN · Inf': join(d.missing, d.nan, d.inf),
+        Zeros: suffix ? undefined : d.zeros,
+        'Empty · NaN · Inf': suffix ? undefined : join(d.missing, d.nan, d.inf),
+        Empty: suffix && !num(d.missing) ? d.missing : undefined,
         Distinct: d.distinct,
       }}
     />
