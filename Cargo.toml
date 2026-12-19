@@ -11,8 +11,8 @@ license = "Apache-2.0"
 mola-core = { path = "crates/mola-core" }
 mola-data = { path = "crates/mola-data" }
 mola-model = { path = "crates/mola-model" }
-numpy = "0.24"
-pyo3 = { version = "0.24", features = ["extension-module"] }
+numpy = "0.29"
+pyo3 = { version = "0.29", features = ["extension-module"] }
 
 [profile.release]
 lto = "thin"
